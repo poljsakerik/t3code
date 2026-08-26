@@ -111,6 +111,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       worktreePath?: string | null;
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
+      workflowProfileId?: string;
       replace?: boolean;
       /** Keeps Auto routing from moving the draft off the machine `projectRef` names. */
       environmentSelection?: "manual";
@@ -137,6 +138,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       applyStickyState,
       setDraftThreadContext,
       setLogicalProjectDraftThreadId,
+      cleanupDraftThreadIfUnused,
       setModelSelection,
       setPrompt,
     } = useComposerDraftStore.getState();
@@ -312,7 +314,11 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" &&
           currentRouteTarget.draftId === emptyStoredDraftThread.draftId;
         const hasExplicitWorkspaceOption =
-          hasBranchOption || hasWorktreePathOption || hasEnvModeOption || hasStartFromOriginOption;
+          hasBranchOption ||
+          hasWorktreePathOption ||
+          hasEnvModeOption ||
+          hasStartFromOriginOption ||
+          hasWorkflowProfileOption;
         let workspaceContext: NewThreadWorkspaceOptions | null = null;
         let applyProjectFile: ((draftId: DraftId) => void) | null = null;
         if (hasExplicitWorkspaceOption) {
@@ -399,7 +405,8 @@ export function createNewThreadHandler(router: AnyRouter) {
         hasBranchOption ||
         hasWorktreePathOption ||
         hasEnvModeOption ||
-        hasStartFromOriginOption
+        hasStartFromOriginOption ||
+        hasWorkflowProfileOption
       ) {
         setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
       }
@@ -451,6 +458,9 @@ export function createNewThreadHandler(router: AnyRouter) {
         params: { draftId },
         replace: options?.replace ?? false,
       });
+      if (previousMappedDraftId && previousMappedDraftId !== draftId) {
+        cleanupDraftThreadIfUnused(previousMappedDraftId);
+      }
       return { draftId, threadId };
     })();
   };

@@ -194,6 +194,7 @@ interface StartThreadBootstrap {
     readonly interactionMode: ProviderInteractionMode;
     readonly branch: string | null;
     readonly worktreePath: string | null;
+    readonly workflowProfileId?: string;
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
@@ -1005,6 +1006,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       modelSelection: input.modelSelection ?? thread.modelSelection,
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
+      ...(bootstrap?.workflowProfileId === undefined
+        ? {}
+        : { workflowProfileId: bootstrap.workflowProfileId }),
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
       initialMessage: {

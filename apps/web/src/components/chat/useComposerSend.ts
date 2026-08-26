@@ -1704,6 +1704,9 @@ export function useComposerSend(input: ComposerSendInput) {
                       interactionMode: DEFAULT_INTERACTION_MODE,
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
+                      ...(draftThread?.workflowProfileId === undefined
+                        ? {}
+                        : { workflowProfileId: draftThread.workflowProfileId }),
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
                     },

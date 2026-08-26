@@ -577,6 +577,14 @@ export class OrchestratorCommandIdConflictError extends Schema.TaggedError<Orche
   }
 }
 
+export function isProposedPlanImplementable(input: {
+  readonly planStatus: OrchestrationV2PlanArtifact["status"];
+  readonly workflowStatus: WorkflowStatus | null | undefined;
+}): boolean {
+  if (input.planStatus === "active") return true;
+  return input.workflowStatus === "planned" && input.planStatus === "completed";
+}
+
 export const OrchestratorV2Error = Schema.Union([
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
@@ -989,6 +997,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.interaction-mode.set":
     case "thread.model-selection.set":
     case "provider-session.detach":
+    case "workflow.update":
     case "message.dispatch":
     case "notification.delivery.accept":
     case "prepared-run.release":
@@ -5435,6 +5444,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
+    const workflowConfig =
+      command.workflowProfileId === undefined
+        ? undefined
+        : yield* Option.match(workflowConfigs, {
+            onNone: () =>
+              Effect.fail(
+                new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "Workflow configuration is unavailable.",
+                }),
+              ),
+            onSome: (service) =>
+              service
+                .resolveProfile({
+                  projectId: command.projectId,
+                  profileId: command.workflowProfileId!,
+                })
+                .pipe(mapDispatchError(command)),
+          });
+    const workflowProfile = workflowConfig?.profile;
+    const plannerSelection = workflowProfile?.planner
+      ? workflowProfile.planner.providerInstanceId !== undefined &&
+        workflowProfile.planner.model !== undefined
+        ? {
+            instanceId: workflowProfile.planner.providerInstanceId,
+            model: workflowProfile.planner.model,
+          }
+        : command.modelSelection
+      : command.modelSelection;
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
     const threadGroupsEnabled =
@@ -5520,7 +5559,69 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitEvent({
       type: "thread.created",
       threadId: command.threadId,
-      providerInstanceId: command.modelSelection.instanceId,
+      providerInstanceId: plannerSelection.instanceId,
+      occurredAt: now,
+      payload: thread,
+    });
+  });
+
+  const dispatchWorkflowUpdate = Effect.fn("orchestrationV2.dispatch.workflowUpdate")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "workflow.update" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    if (command.createdBy !== "system" || command.creationSource !== "server") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Workflow state can only be advanced by the server coordinator.",
+      });
+    }
+    const projection = yield* projectionStore
+      .getThreadProjection(command.threadId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const current = projection.thread.workflow ?? null;
+    if (current === null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is not a workflow thread.`,
+      });
+    }
+    if (
+      command.expectedStatus !== undefined &&
+      command.expectedStatus !== null &&
+      current.status !== command.expectedStatus
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Workflow ${command.threadId} is ${current.status}, expected ${command.expectedStatus}.`,
+      });
+    }
+    if (command.workflow.profileId !== current.profileId) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Workflow profile cannot change after thread creation.",
+      });
+    }
+    const now = yield* DateTime.now;
+    const thread: OrchestrationV2AppThread = {
+      ...projection.thread,
+      workflow: command.workflow,
+      updatedAt: now,
+    };
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.workflow-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
       payload: thread,
     });
@@ -6904,6 +7005,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       : []),
                   ],
                 }),
+            ...(command.worktreePath && thread.workflow
+              ? {
+                  workflow: {
+                    ...thread.workflow,
+                    workspaceRoot: command.worktreePath,
+                    updatedAt: DateTime.formatIso(now),
+                  },
+                }
+              : {}),
+            // regenerateTitle: true arms the in-flight marker; a landing title
+            // or an explicit false (generation failed/abandoned) clears it.
             ...(command.regenerateTitle === true
               ? { titleRegeneration: { requestId: command.commandId, startedAt: now } }
               : command.regenerateTitle === false || command.title !== undefined
@@ -10211,11 +10323,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Proposed plan ${command.sourcePlanRef?.planId} belongs to a different project.`,
       });
     }
-    if (sourcePlan !== null && sourcePlan.status !== "active") {
+    const sourceWorkflowStatus =
+      command.sourcePlanRef?.threadId === command.threadId
+        ? workflow?.status
+        : sourcePlanProjection?.thread.workflow?.status;
+    if (
+      sourcePlan !== null &&
+      !isProposedPlanImplementable({
+        planStatus: sourcePlan.status,
+        workflowStatus: sourceWorkflowStatus,
+      })
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Proposed plan ${sourcePlan.id} is not active.`,
+        cause: `Proposed plan ${sourcePlan.id} cannot be implemented from status ${sourcePlan.status}.`,
       });
     }
     const completeSourcePlan = (occurredAt: DateTime.Utc) =>
@@ -20261,6 +20383,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         };
       }
+      case "workflow.update":
+        yield* dispatchWorkflowUpdate(command, events);
+        break;
       case "thread.archive":
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;

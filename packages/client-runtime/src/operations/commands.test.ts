@@ -300,6 +300,7 @@ describe("V2 environment commands", () => {
             interactionMode: "default",
             branch: "feature",
             worktreePath: "/workspace/project-worktrees/feature",
+            workflowProfileId: "default",
             createdAt: "2026-06-20T00:00:00.000Z",
             group: { id: "group-1", name: "Launch" },
           },

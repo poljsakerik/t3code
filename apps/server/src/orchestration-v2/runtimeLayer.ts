@@ -90,6 +90,11 @@ const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(AgentSourceControlEnvironment.layer),
   Layer.provide(ProjectStore.layer),
 );
+const layerWorkflowConfigServiceProvided = WorkflowConfigService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(ProjectStore.layer, T3ProjectFileLoader.layer, WorkspacePaths.layer),
+  ),
+);
 
 const layerEventStoreProvided = EventStore.layerFromOrchestrationEventStore.pipe(
   Layer.provide(layerEventInfrastructure),
@@ -253,6 +258,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       ProviderSwitchService.layer,
       layerRunExecutionServiceProvided,
       ThreadForkService.layer,
+      layerWorkflowConfigServiceProvided,
     ),
   ),
 );
@@ -384,6 +390,9 @@ const layerProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.laye
     ),
   ),
 );
+const layerWorkflowCoordinatorProvided = WorkflowCoordinator.live.pipe(
+  Layer.provide(Layer.merge(layerThreadManagementProvided, ProcessRunner.layer)),
+);
 
 const layerMcpAppRequestsProvided = McpAppRequests.layer.pipe(
   Layer.provide(
@@ -464,6 +473,7 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
+  layerWorkflowCoordinatorProvided,
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provideMerge(layerLeaves),

@@ -1270,6 +1270,33 @@ export function resolveThreadStatusPill(input: {
 }): ThreadStatusPill | null {
   const { thread, goal } = input;
 
+  // A verified workflow's phase is more useful than the runtime state of its current turn.
+  const workflowStatus = thread.workflow?.status;
+  if (workflowStatus) {
+    if (workflowStatus === "needs_human") {
+      return {
+        label: "Needs human",
+        colorClass: "text-amber-700 dark:text-amber-300",
+        dotClass: "bg-amber-500 dark:bg-amber-300",
+        pulse: false,
+      };
+    }
+    if (workflowStatus === "done") {
+      return {
+        label: "Verified",
+        colorClass: "text-emerald-700 dark:text-emerald-300",
+        dotClass: "bg-emerald-500 dark:bg-emerald-300",
+        pulse: false,
+      };
+    }
+    return {
+      label: workflowStatus.charAt(0).toUpperCase() + workflowStatus.slice(1),
+      colorClass: "text-sky-600 dark:text-sky-400",
+      dotClass: "bg-sky-500 dark:bg-sky-400",
+      pulse: false,
+    };
+  }
+
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {
       label: msg("Pending Approval"),
@@ -1362,7 +1389,7 @@ export function resolveThreadStatusPill(input: {
     !thread.hasPendingUserInput &&
     thread.interactionMode === "plan" &&
     isLatestRunSettled(thread.latestRun, thread.runtime) &&
-    thread.hasActionableProposedPlan;
+    (thread.hasActionableProposedPlan || thread.workflow?.status === "planned");
   if (hasPlanReadyPrompt) {
     return {
       label: msg("Plan Ready"),

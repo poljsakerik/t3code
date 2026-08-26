@@ -137,6 +137,10 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         lastTitleRegeneration: null,
         titleRenamed: input.createdBy === "agent" && input.title !== undefined,
         activeProviderThreadId: null,
+        // A fork is an ordinary exploratory thread unless a workflow is
+        // explicitly created for it. Reviewer forks must never recursively
+        // run the source workflow.
+        workflow: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,
           relationshipToParent: "fork",

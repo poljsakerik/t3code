@@ -1405,6 +1405,11 @@ export const layer: Layer.Layer<
           scheduled: input.message.scheduledTaskId !== undefined,
           subagent: input.appThread.lineage.relationshipToParent === "subagent",
         };
+        const workflowCandidateRunId =
+          input.appThread.workflow?.status === "implementing" ||
+          input.appThread.workflow?.status === "revising"
+            ? input.run.id
+            : undefined;
         // Startup failure and stream shutdown can report the same attempt.
         const refreshAfterTurn = yield* Effect.cached(
           finalizationObserver.refreshAfterTurn(input.appThread.projectId).pipe(

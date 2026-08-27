@@ -1109,6 +1109,31 @@ function delegatedTasksStopEffect(command: {
   };
 }
 
+type UserMessageTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
+
+/** Server-written workflow instructions drive the agent but are not user messages. */
+function makeMessageInputTurnItem(
+  item: UserMessageTurnItem,
+  messageKind: "conversation" | "workflow_instruction",
+): OrchestrationV2TurnItem {
+  if (messageKind !== "workflow_instruction") return item;
+  const {
+    type: _type,
+    createdBy: _createdBy,
+    creationSource: _creationSource,
+    inputIntent: _inputIntent,
+    context: _context,
+    ...base
+  } = item;
+  return {
+    ...base,
+    type: "workflow_instruction",
+    messageId: item.messageId,
+    text: item.text,
+    attachments: [...item.attachments],
+  };
+}
+
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 /** How long automatic settlement waits for a queued turn to start. */
 export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
@@ -5563,6 +5588,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: thread,
     });
+    if (command.importedNativeThread !== undefined) {
+      yield* emitEvent({
+        type: "provider-thread.updated",
+        threadId: command.threadId,
+        driver: command.importedNativeThread.ref.driver,
+        providerInstanceId: command.modelSelection.instanceId,
+        occurredAt: now,
+        payload: {
+          id: idAllocator.derive.providerThread({
+            driver: command.importedNativeThread.ref.driver,
+            providerInstanceId: command.modelSelection.instanceId,
+            nativeThreadId: command.importedNativeThread.ref.nativeId,
+          }),
+          driver: command.importedNativeThread.ref.driver,
+          providerInstanceId: command.modelSelection.instanceId,
+          providerSessionId: null,
+          appThreadId: command.threadId,
+          ownerNodeId: null,
+          nativeThreadRef: command.importedNativeThread.ref,
+          nativeConversationHeadRef: null,
+          status: "not_loaded",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          contextUsage: null,
+          nativeMetadata: command.importedNativeThread.metadata ?? null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    }
   });
 
   const dispatchWorkflowUpdate = Effect.fn("orchestrationV2.dispatch.workflowUpdate")(function* (
@@ -5615,10 +5672,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       workflow: command.workflow,
       updatedAt: now,
     };
-    yield* emit(
-      events,
-      command,
-    )({
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
       type: "thread.workflow-updated",
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
@@ -5673,7 +5728,108 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nativeMetadata: command.importedNativeThread.metadata ?? null,
           createdAt: now,
           updatedAt: now,
-        },
+          type: "assistant_message",
+          messageId: candidateMessage.messageId,
+          text: candidateMessage.text,
+          streaming: false,
+        };
+        yield* emitEvent({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          runId: candidateRun.id,
+          nodeId: candidateMessage.nodeId ?? rootNode.id,
+          providerInstanceId: candidateRun.providerInstanceId,
+          occurredAt: now,
+          payload: completionItem,
+        });
+      }
+    }
+
+    for (const review of workflow.reviews) {
+      const reviewer = workflow.profile?.reviewers.find(
+        (candidate) => candidate.id === review.reviewerId,
+      );
+      const modelSelection =
+        (reviewer === undefined ? undefined : workflowAgentModelSelection(reviewer)) ??
+        projection.thread.modelSelection;
+      const adapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorProviderAdapterError({
+              commandId: command.commandId,
+              providerInstanceId: modelSelection.instanceId,
+              cause,
+            }),
+        ),
+      );
+      const reviewerNodeId = idAllocator.derive.workflowReviewerNode({
+        threadId: command.threadId,
+        revision: review.revision,
+        reviewerId: review.reviewerId,
+      });
+      const existingTask = projection.subagents.find((task) => task.id === reviewerNodeId);
+      const existingNode = projection.nodes.find((node) => node.id === reviewerNodeId);
+      const execution = workflowReviewerExecution(review);
+      const status = execution.status;
+      const completedAt = status === "running" ? null : (existingTask?.completedAt ?? now);
+      const reviewerNode: OrchestrationV2ExecutionNode = {
+        id: reviewerNodeId,
+        threadId: command.threadId,
+        runId: candidateRun.id,
+        parentNodeId: rootNode.id,
+        rootNodeId: rootNode.id,
+        kind: "subagent",
+        status,
+        countsForRun: false,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: existingNode?.startedAt ?? now,
+        completedAt,
+      };
+      const task: OrchestrationV2Subagent = {
+        id: reviewerNodeId,
+        threadId: command.threadId,
+        runId: candidateRun.id,
+        parentNodeId: rootNode.id,
+        origin: "app_owned",
+        createdBy: "system",
+        driver: adapter.driver,
+        providerInstanceId: modelSelection.instanceId,
+        providerThreadId: null,
+        childThreadId: review.reviewerThreadId,
+        nativeTaskRef: null,
+        prompt: `Review revision ${review.revision} of verified workflow ${workflow.profileId}.`,
+        title: reviewer?.name ?? review.reviewerId,
+        role: "Reviewer",
+        model: modelSelection.model,
+        status,
+        result: execution.result,
+        startedAt: existingTask?.startedAt ?? now,
+        completedAt,
+        updatedAt: now,
+      };
+      yield* emitEvent({
+        type: "node.updated",
+        threadId: command.threadId,
+        runId: candidateRun.id,
+        nodeId: reviewerNodeId,
+        driver: adapter.driver,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: reviewerNode,
+      });
+      yield* emitEvent({
+        type: "subagent.updated",
+        threadId: command.threadId,
+        runId: candidateRun.id,
+        nodeId: reviewerNodeId,
+        driver: adapter.driver,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: task,
       });
     }
   });
@@ -8717,7 +8873,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "user_message",
           messageId: input.messageId,
           inputIntent:
-            input.command.type === "queued-message.promote-to-steer"
+            input.command.type === "message.dispatch" && input.command.inputIntent !== undefined
+              ? input.command.inputIntent
+              : input.command.type === "queued-message.promote-to-steer"
               ? "promoted_queued_to_steer"
               : "steer",
           text: input.text,
@@ -8726,7 +8884,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(messageInput.modelSwitch === undefined
             ? {}
             : { modelSwitch: messageInput.modelSwitch }),
-        };
+          },
+          input.command.type === "message.dispatch"
+            ? (input.command.messageKind ?? "conversation")
+            : "conversation",
+        );
         yield* emitEvent({
           type: "message.updated",
           threadId: input.command.threadId,
@@ -11235,7 +11397,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(askingProviderThreadId === undefined ? {} : { askingProviderThreadId }),
         ...(notification === undefined ? {} : { notification }),
       };
-      const turnItem: OrchestrationV2TurnItem = {
+      const turnItem = makeMessageInputTurnItem(
+        {
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         ...(command.scheduledTaskId === undefined
@@ -11260,13 +11423,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         type: "user_message",
         messageId: command.messageId,
-        inputIntent: "turn_start",
+        inputIntent: command.inputIntent ?? "turn_start",
         text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
         ...(freshContext ? { freshContext: true } : {}),
         ...(run.contextHandoffId === null ? modelSwitchSince(projection, modelSelection) : {}),
-      };
+        },
+        command.messageKind ?? "conversation",
+      );
       const preparationTurnItem: OrchestrationV2TurnItem | null =
         dispatchMode.type === "defer_start"
           ? {
@@ -12120,7 +12285,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(askingProviderThreadId === undefined ? {} : { askingProviderThreadId }),
       ...(notification === undefined ? {} : { notification }),
     };
-    const turnItem: OrchestrationV2TurnItem = {
+    const turnItem = makeMessageInputTurnItem(
+      {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
       ...(command.scheduledTaskId === undefined
@@ -12145,7 +12311,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       updatedAt: now,
       type: "user_message",
       messageId: command.messageId,
-      inputIntent: "turn_start",
+      inputIntent: command.inputIntent ?? "turn_start",
       text: dispatchText,
       ...(command.context ? { context: command.context } : {}),
       attachments: command.attachments,

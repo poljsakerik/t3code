@@ -476,19 +476,23 @@ describe("threadHistoryPaging", () => {
       policy: { maxItems: 5, maxEncodedBytes: 10_000_000 },
     });
     const cursor = recent.nextCursor!;
-    const grown = [...initial, makeRow(20), makeRow(21)];
+    const approved = [
+      ...initial.slice(0, -1),
+      workflowVerificationRow(20, "approved"),
+      workflowCompletionRow(21),
+    ];
     const older = selectHistoryPageFromCursor({
-      items: grown,
+      items: approved,
       cursor,
       snapshotSequence: 5,
       policy: { maxItems: 5, maxEncodedBytes: 10_000_000 },
     });
     expect(older.items.map((row) => row.sourceItemId)).toEqual([
-      "item-10",
       "item-11",
       "item-12",
       "item-13",
       "item-14",
+      "item-15",
     ]);
     expect(older.hasMoreHistory).toBe(true);
   });

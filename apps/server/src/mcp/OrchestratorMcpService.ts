@@ -1595,6 +1595,8 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "user_message":
       return expandAssistantCitationsForProvider(item.text);
     case "assistant_message":
+    case "workflow_instruction":
+    case "workflow_candidate_message":
     case "reasoning":
       return item.text;
     case "proposed_plan":
@@ -1684,6 +1686,14 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
         : `Asked the user to link ${item.url ?? "an environment"}: ${item.linkStatus}.`;
     case "subagent":
       return item.result ?? item.progress ?? item.prompt;
+    case "workflow_verification":
+      return jsonText({
+        revision: item.revision,
+        phase: item.phase,
+        checks: item.checks,
+        reviews: item.reviews,
+        terminalReason: item.terminalReason,
+      });
     case "dynamic_tool":
       return jsonText({
         toolName: item.toolName,

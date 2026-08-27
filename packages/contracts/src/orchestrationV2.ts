@@ -100,7 +100,14 @@ import {
   ToolActivitySource,
 } from "./providerRuntime.ts";
 import { ThreadTokenUsageSnapshot } from "./providerRuntime.ts";
-import { ThreadWorkflowState, ThreadWorkflowSummary, WorkflowStatus } from "./workflow.ts";
+import {
+  ThreadWorkflowState,
+  ThreadWorkflowSummary,
+  WorkflowCheckDefinition,
+  WorkflowCheckResult,
+  WorkflowReviewResult,
+  WorkflowStatus,
+} from "./workflow.ts";
 
 export const OrchestrationV2Actor = Schema.Literals(["user", "agent", "system"]);
 export type OrchestrationV2Actor = typeof OrchestrationV2Actor.Type;
@@ -1234,6 +1241,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   prompt: Schema.String,
   title: Schema.NullOr(Schema.String),
+  role: Schema.optional(TrimmedNonEmptyString),
   model: Schema.NullOr(Schema.String),
   modelSelection: Schema.optional(ModelSelection),
   executedModel: Schema.optional(Schema.String),
@@ -2137,6 +2145,11 @@ export const OrchestrationV2ModelSwitch = Schema.Struct({
   to: ModelSelection,
 });
 export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
+export const OrchestrationV2MessageDispatchKind = Schema.Literals([
+  "conversation",
+  "workflow_instruction",
+]);
+export type OrchestrationV2MessageDispatchKind = typeof OrchestrationV2MessageDispatchKind.Type;
 
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
@@ -4094,6 +4107,8 @@ export const OrchestrationV2Command = Schema.Union([
         taskIds: Schema.Array(NodeId),
       }),
     ),
+    messageKind: Schema.optional(OrchestrationV2MessageDispatchKind),
+    inputIntent: Schema.optional(OrchestrationV2UserMessageInputIntent),
     dispatchMode: Schema.Union([
       Schema.Struct({
         type: Schema.Literal("defer_start"),

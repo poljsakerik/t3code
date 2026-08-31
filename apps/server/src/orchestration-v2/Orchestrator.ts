@@ -585,6 +585,19 @@ export function isProposedPlanImplementable(input: {
   return input.workflowStatus === "planned" && input.planStatus === "completed";
 }
 
+function workflowSkillAllowlistsEqual(
+  left: ReadonlyArray<string> | undefined,
+  right: ReadonlyArray<string> | undefined,
+): boolean {
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.length === right.length &&
+      left.every((skill) => right.includes(skill)))
+  );
+}
+
 export const OrchestratorV2Error = Schema.Union([
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
@@ -5490,15 +5503,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .pipe(mapDispatchError(command)),
           });
     const workflowProfile = workflowConfig?.profile;
-    const plannerSelection = workflowProfile?.planner
-      ? workflowProfile.planner.providerInstanceId !== undefined &&
-        workflowProfile.planner.model !== undefined
-        ? {
-            instanceId: workflowProfile.planner.providerInstanceId,
-            model: workflowProfile.planner.model,
-          }
-        : command.modelSelection
-      : command.modelSelection;
+    const plannerSelection =
+      (workflowProfile === undefined
+        ? undefined
+        : workflowAgentModelSelection(workflowProfile.planner)) ?? command.modelSelection;
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
     const threadGroupsEnabled =

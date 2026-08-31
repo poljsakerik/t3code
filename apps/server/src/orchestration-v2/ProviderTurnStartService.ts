@@ -139,6 +139,18 @@ import {
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
 
+export function providerRuntimePolicyForRun(
+  base: ProviderAdapterV2RuntimePolicy,
+  run: Pick<OrchestrationV2Run, "workflowSkillAllowlist">,
+): ProviderAdapterV2RuntimePolicy {
+  return ProviderAdapterV2RuntimePolicy.make({
+    ...base,
+    ...(run.workflowSkillAllowlist === undefined
+      ? {}
+      : { workflowSkillAllowlist: [...run.workflowSkillAllowlist] }),
+  });
+}
+
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
   {

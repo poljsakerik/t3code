@@ -553,10 +553,6 @@ import {
 
 import {
   AgentDefinitionError,
-  AgentDefinitionGetInput,
-  AgentDefinitionDocument,
-  AgentDefinitionSaveInput,
-  AgentDefinitionDeleteInput,
   AgentDefinitionsListInput,
   AgentDefinitionsListResult,
 } from "./agentDefinitions.ts";
@@ -1869,24 +1865,6 @@ const WsProjectsSearchContentsRpc = Rpc.make(WS_METHODS.projectsSearchContents, 
   payload: ProjectSearchContentsInput,
   success: ProjectSearchContentsResult,
   error: Schema.Union([ProjectSearchContentsError, EnvironmentAuthorizationError]),
-});
-
-const WsAgentDefinitionsGetRpc = Rpc.make(WS_METHODS.agentDefinitionsGet, {
-  payload: AgentDefinitionGetInput,
-  success: AgentDefinitionDocument,
-  error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
-});
-
-const WsAgentDefinitionsSaveRpc = Rpc.make(WS_METHODS.agentDefinitionsSave, {
-  payload: AgentDefinitionSaveInput,
-  success: AgentDefinitionDocument,
-  error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
-});
-
-const WsAgentDefinitionsDeleteRpc = Rpc.make(WS_METHODS.agentDefinitionsDelete, {
-  payload: AgentDefinitionDeleteInput,
-  success: Schema.Void,
-  error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
 });
 
 const WsAgentDefinitionsListRpc = Rpc.make(WS_METHODS.agentDefinitionsList, {

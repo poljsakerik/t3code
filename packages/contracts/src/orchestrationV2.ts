@@ -1,4 +1,3 @@
-import { ThreadAgentDefinition } from "./agentDefinitions.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
@@ -652,11 +651,6 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   /** Absent/null for ordinary threads. Workflow configuration is snapshotted at creation. */
   workflow: Schema.optional(Schema.NullOr(ThreadWorkflowState)),
-  /** Frozen execution configuration; transport sends only agentDefinitionSummary. */
-  agentDefinition: Schema.optional(Schema.NullOr(ThreadAgentDefinition)),
-  agentDefinitionSummary: Schema.optional(
-    Schema.Struct({ id: TrimmedNonEmptyString, name: TrimmedNonEmptyString }),
-  ),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
@@ -4274,7 +4268,6 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
-    agentDefinitionId: Schema.optional(TrimmedNonEmptyString),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     parentThreadId: ThreadId,

@@ -329,13 +329,6 @@ const SETTINGS_ROWS = [
     ],
   },
   {
-    id: "agent-definitions",
-    title: "Agent definitions",
-    to: "/settings/projects",
-    scope: "project",
-    searchTerms: ["agents subagents eve folders"],
-  },
-  {
     id: "project-defaults",
     title: msg("Project defaults and overrides"),
     to: "/settings/threads",

@@ -545,6 +545,12 @@ import {
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
+import {
+  WorkflowConfigError,
+  WorkflowListProfilesInput,
+  WorkflowListProfilesResult,
+} from "./workflow.ts";
+
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
@@ -1853,6 +1859,12 @@ const WsProjectsSearchContentsRpc = Rpc.make(WS_METHODS.projectsSearchContents, 
   payload: ProjectSearchContentsInput,
   success: ProjectSearchContentsResult,
   error: Schema.Union([ProjectSearchContentsError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowsListProfilesRpc = Rpc.make(WS_METHODS.workflowsListProfiles, {
+  payload: WorkflowListProfilesInput,
+  success: WorkflowListProfilesResult,
+  error: Schema.Union([WorkflowConfigError, EnvironmentAuthorizationError]),
 });
 
 const WsProjectsListEntriesRpc = Rpc.make(WS_METHODS.projectsListEntries, {

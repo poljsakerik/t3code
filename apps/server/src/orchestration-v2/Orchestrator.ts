@@ -5753,7 +5753,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const reviewer = workflow.profile?.reviewers.find(
         (candidate) => candidate.id === review.reviewerId,
       );
-      const modelSelection = projection.thread.modelSelection;
+      const modelSelection = reviewer?.modelSelection ?? projection.thread.modelSelection;
       const adapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>

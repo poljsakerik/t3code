@@ -1872,6 +1872,22 @@ const WsProjectsSearchContentsRpc = Rpc.make(WS_METHODS.projectsSearchContents, 
   error: Schema.Union([ProjectSearchContentsError, EnvironmentAuthorizationError]),
 });
 
+const WsAgentSkillsSearchRpc = Rpc.make(WS_METHODS.agentSkillsSearch, {
+  payload: AgentSkillSearchInput,
+  success: AgentSkillSearchResult,
+  error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
+});
+const WsAgentSkillsInstallRpc = Rpc.make(WS_METHODS.agentSkillsInstall, {
+  payload: AgentSkillInstallInput,
+  success: AgentDefinitionGetResult,
+  error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
+});
+const WsAgentSkillsRemoveRpc = Rpc.make(WS_METHODS.agentSkillsRemove, {
+  payload: AgentSkillRemoveInput,
+  success: AgentDefinitionGetResult,
+  error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentDefinitionsListRpc = Rpc.make(WS_METHODS.agentDefinitionsList, {
   payload: AgentDefinitionsListInput,
   success: AgentDefinitionsListResult,

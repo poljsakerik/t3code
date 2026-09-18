@@ -5502,11 +5502,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 })
                 .pipe(mapDispatchError(command)),
           });
-    const workflowProfile = workflowConfig?.profile;
-    const plannerSelection =
-      (workflowProfile === undefined
-        ? undefined
-        : workflowAgentModelSelection(workflowProfile.planner)) ?? command.modelSelection;
+    const plannerSelection = command.modelSelection;
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
     const threadGroupsEnabled =
@@ -5757,9 +5753,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const reviewer = workflow.profile?.reviewers.find(
         (candidate) => candidate.id === review.reviewerId,
       );
-      const modelSelection =
-        (reviewer === undefined ? undefined : workflowAgentModelSelection(reviewer)) ??
-        projection.thread.modelSelection;
+      const modelSelection = projection.thread.modelSelection;
       const adapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>

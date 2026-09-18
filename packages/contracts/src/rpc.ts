@@ -553,6 +553,11 @@ import {
 
 import {
   AgentDefinitionError,
+  AgentDefinition,
+  AgentDefinitionGetInput,
+  AgentDefinitionGetResult,
+  AgentDefinitionCreateInput,
+  AgentDefinitionUpdateInput,
   AgentDefinitionsListInput,
   AgentDefinitionsListResult,
 } from "./agentDefinitions.ts";
@@ -1870,6 +1875,22 @@ const WsProjectsSearchContentsRpc = Rpc.make(WS_METHODS.projectsSearchContents, 
 const WsAgentDefinitionsListRpc = Rpc.make(WS_METHODS.agentDefinitionsList, {
   payload: AgentDefinitionsListInput,
   success: AgentDefinitionsListResult,
+  error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentDefinitionsGetRpc = Rpc.make(WS_METHODS.agentDefinitionsGet, {
+  payload: AgentDefinitionGetInput,
+  success: AgentDefinitionGetResult,
+  error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
+});
+const WsAgentDefinitionsCreateRpc = Rpc.make(WS_METHODS.agentDefinitionsCreate, {
+  payload: AgentDefinitionCreateInput,
+  success: AgentDefinition,
+  error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
+});
+const WsAgentDefinitionsUpdateRpc = Rpc.make(WS_METHODS.agentDefinitionsUpdate, {
+  payload: AgentDefinitionUpdateInput,
+  success: AgentDefinition,
   error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
 });
 

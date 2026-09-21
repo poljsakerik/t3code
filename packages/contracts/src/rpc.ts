@@ -560,6 +560,8 @@ import {
   AgentDefinitionUpdateInput,
   AgentDefinitionsListInput,
   AgentDefinitionsListResult,
+  AgentCatalogInput,
+  AgentCatalogResult,
 } from "./agentDefinitions.ts";
 
 export const WS_METHODS = {
@@ -1891,6 +1893,12 @@ const WsAgentSkillsRemoveRpc = Rpc.make(WS_METHODS.agentSkillsRemove, {
 const WsAgentDefinitionsListRpc = Rpc.make(WS_METHODS.agentDefinitionsList, {
   payload: AgentDefinitionsListInput,
   success: AgentDefinitionsListResult,
+  error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentDefinitionsCatalogRpc = Rpc.make(WS_METHODS.agentDefinitionsCatalog, {
+  payload: AgentCatalogInput,
+  success: AgentCatalogResult,
   error: Schema.Union([AgentDefinitionError, EnvironmentAuthorizationError]),
 });
 

@@ -179,6 +179,8 @@ const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-orchestration-v2-runtime-layer-",
 }).pipe(Layer.provide(NodeServices.layer));
 
+const encodeReviewJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
   model: "gpt-5.4",

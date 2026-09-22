@@ -5635,6 +5635,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchWorkflowUpdate = Effect.fn("orchestrationV2.dispatch.workflowUpdate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "workflow.update" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     if (command.createdBy !== "system" || command.creationSource !== "server") {
       return yield* new OrchestratorDispatchError({
@@ -5760,6 +5761,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (candidate) => candidate.id === review.reviewerId,
       );
       const modelSelection = reviewer?.modelSelection ?? projection.thread.modelSelection;
+      const reviewerNodeId = idAllocator.derive.workflowReviewerNode({
+        threadId: command.threadId,
+        revision: review.revision,
+        reviewerId: review.reviewerId,
+      });
+      const existingTask = projection.subagents.find((task) => task.id === reviewerNodeId);
+      if (review.status === "running") {
+        if (workflow.status !== "reviewing") continue;
+        const child =
+          existingTask === undefined
+            ? undefined
+            : yield* getProjectionWithPendingEvents(review.reviewerThreadId, events);
+        if (child === undefined || child.runs.length === 0) {
+          const plan = projection.plans.find(
+            (candidate) => candidate.id === workflow.approvedPlanId,
+          );
+          if (reviewer === undefined || plan?.kind !== "proposed_plan") {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "A workflow review requires its configured reviewer and approved plan.",
+            });
+          }
+          const base = `workflow:${encodeURIComponent(command.threadId)}:${review.revision}:review:${encodeURIComponent(review.reviewerId)}`;
+          const checks = workflow.checks
+            .map((check) => `${check.name}: ${check.passed ? "passed" : "failed"}`)
+            .join("\n");
+          yield* launchThreadReview(
+            {
+              command,
+              parentThread: projection.thread,
+              parentRun: candidateRun,
+              parentNode: rootNode,
+              reviewer: { ...reviewer, modelSelection },
+              childThreadId: review.reviewerThreadId,
+              reviewerNodeId,
+              startCommandId: CommandId.make(`command:${base}:start`),
+              messageId: MessageId.make(`message:${base}`),
+              task: `Review revision ${review.revision} of this verified workflow.`,
+              context: `Approved plan:\n${plan.markdown}\n\nDeterministic checks:\n${checks}`,
+              ...(child ? { existingThread: child.thread } : {}),
+            },
+            events,
+            effects,
+          );
+        }
+        continue;
+      }
       const adapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -5770,37 +5819,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
-      const reviewerNodeId = idAllocator.derive.workflowReviewerNode({
-        threadId: command.threadId,
-        revision: review.revision,
-        reviewerId: review.reviewerId,
-      });
-      const existingTask = projection.subagents.find((task) => task.id === reviewerNodeId);
-      if (existingTask === undefined) {
-        const childThread = {
-          ...makeSubagentChildThread({
-            parentThread: projection.thread,
-            childThreadId: review.reviewerThreadId,
-            parentNodeId: reviewerNodeId,
-            activeProviderThreadId: null,
-            providerInstanceId: modelSelection.instanceId,
-            modelSelection,
-            title: `${reviewer?.name ?? review.reviewerId}: ${projection.thread.title}`,
-            now,
-            createdBy: "system",
-            creationSource: "server",
-          }),
-          workflow: null,
-          ...APP_OWNED_SUBAGENT_MODES,
-        };
-        yield* emitEvent({
-          type: "thread.created",
-          threadId: childThread.id,
-          providerInstanceId: childThread.providerInstanceId,
-          occurredAt: now,
-          payload: childThread,
-        });
-      }
       const existingNode = projection.nodes.find((node) => node.id === reviewerNodeId);
       const execution = workflowReviewerExecution(review);
       const status = execution.status;
@@ -5834,7 +5852,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: null,
         childThreadId: review.reviewerThreadId,
         nativeTaskRef: null,
-        prompt: `Review revision ${review.revision} of verified workflow ${workflow.profileId}.`,
+        prompt:
+          existingTask?.prompt ??
+          `Review revision ${review.revision} of verified workflow ${workflow.profileId}.`,
+        completionDelivery: { state: "disposed", observedByRunId: null },
         title: reviewer?.name ?? review.reviewerId,
         role: "Reviewer",
         model: modelSelection.model,
@@ -12772,7 +12793,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-      review?: { readonly skills: ReadonlyArray<string> },
     ) {
       const parentProjection = yield* projectionStore
         .getRunProviderRecords(command.parentThreadId, command.parentRunId, command.parentNodeId)
@@ -12881,9 +12901,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
-        ...(review
-          ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
-          : {}),
         status: "running",
         result: null,
         startedAt: now,
@@ -20588,7 +20605,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         };
       }
       case "workflow.update":
-        yield* dispatchWorkflowUpdate(command, events);
+        yield* dispatchWorkflowUpdate(command, events, effects);
         break;
       case "thread.archive":
       case "thread.unarchive": {
@@ -20925,7 +20942,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadMergeBack(command, events);
         break;
       case "thread.review":
-        yield* dispatchThreadReview(command, events, effects);
+        yield* dispatchRequestedReview(command, events, effects);
         break;
       case "delegated_task.request":
         yield* dispatchDelegatedTaskRequest(command, events, effects);

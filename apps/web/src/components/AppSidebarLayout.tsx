@@ -1,3 +1,11 @@
+import AgentConversationSidebar, {
+  AgentConversationCommandHandler,
+} from "./AgentConversationSidebar";
+import { agentConversationRefFromHref } from "../agentConversationNavigation.logic";
+import { useAgentConversationNavigation } from "../agentConversationNavigation";
+import { useThreadShell } from "../state/entities";
+import { resolveThreadRouteTarget } from "../threadRoutes";
+import { useParams } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";

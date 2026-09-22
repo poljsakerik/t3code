@@ -59,6 +59,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 }: {
   isElectron: boolean;
 }) {
+  const pathname = useLocation({ select: (location) => location.pathname });
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
@@ -105,6 +106,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         ) : null}
       </div>
     </div>
+      {!pathname.startsWith("/settings") ? <AgentModeTabs /> : null}
+    </>
   );
 });
 

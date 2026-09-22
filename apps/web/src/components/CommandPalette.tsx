@@ -1539,8 +1539,20 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+  if (conversationMode === "agents")
+    actionItems.push({
+      kind: "action",
+      value: "action:new-agent-conversation",
+      title: "New agent conversation",
+      searchTerms: ["new", "chat", "agent", "conversation"],
+      icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "chat.new",
+      run: async () => {
+        requestNewAgentConversation();
+      },
+    });
 
-  if (projects.length > 0) {
+  if (projects.length > 0 && conversationMode === "code") {
     const activeProjectTitle =
       projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
       currentProject?.title ??

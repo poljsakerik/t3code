@@ -1129,7 +1129,7 @@ export function PullRequestDetailPanel({
   };
 
   const openThreadWithTask = async (
-    projectRef: ReturnType<typeof scopeProjectRef>,
+    projectRef: NonNullable<ReturnType<typeof scopeProjectRef>>,
     task: ThreadTask | null,
     opened?: { draftId: DraftId },
   ): Promise<{ draftId: DraftId } | null> => {

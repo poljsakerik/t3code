@@ -603,7 +603,7 @@ export const make = Effect.gen(function* () {
       lookupCandidates,
       (thread) =>
         Effect.gen(function* () {
-          const project = projects.get(thread.projectId);
+          const project = thread.projectId === null ? undefined : projects.get(thread.projectId);
           if (project === undefined || thread.branch === null) return;
           // A worktree folder can outlive its .git, and git there fails with not_a_repository.
           // An unreadable .git keeps the worktree, so git fails there and the thread is skipped.

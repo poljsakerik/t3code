@@ -1,3 +1,7 @@
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Layer from "effect/Layer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -235,7 +239,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       threadId: sourceThreadId,
       runId: sourceRunId,
     });
-  }),
+  }).pipe(Effect.provide(layer.pipe(Layer.provide(NodeServices.layer)))),
 );
 
 it.effect("does not carry the source's rollback, limit recovery, move or title job state", () =>

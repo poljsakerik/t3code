@@ -591,6 +591,7 @@ export interface ChatComposerProps {
   defaultRuntimeMode?: RuntimeMode;
 
   lockedProvider: ProviderDriverKind | null;
+  fixedAgent?: boolean;
   providerStatuses: ServerProvider[];
   providerCatalogKnown: boolean;
   activeProjectDefaultModelSelection: ModelSelection | null | undefined;
@@ -805,6 +806,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     respondingRequestIds,
     runtimeMode,
     lockedProvider,
+    fixedAgent = false,
     providerStatuses,
     providerCatalogKnown,
     activeProjectDefaultModelSelection,

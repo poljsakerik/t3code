@@ -104,7 +104,7 @@ export type ThreadLaunchWorkspaceStrategy =
     };
 
 export interface ThreadLaunchInitialMessage {
-  readonly messageId?: MessageId;
+  readonly messageId?: MessageId | undefined;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
@@ -117,7 +117,7 @@ export interface ThreadLaunchInitialMessage {
   readonly outputSchema?: Readonly<Record<string, Schema.Json>> | undefined;
 }
 
-export interface ThreadLaunchInput {
+export interface ProjectThreadLaunchInput {
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
@@ -201,13 +201,15 @@ export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
       "fail-run",
     ]),
     commandId: CommandId,
-    projectId: ProjectId,
+    projectId: Schema.NullOr(ProjectId),
     threadId: Schema.optional(ThreadId),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Thread launch ${this.commandId} failed during ${this.operation}.`;
+    return this.projectId === null && this.cause instanceof Error
+      ? `Could not start the agent conversation: ${this.cause.message}`
+      : `Thread launch ${this.commandId} failed during ${this.operation}.`;
   }
 }
 
@@ -369,6 +371,7 @@ function failureDetail(error: unknown): string {
 
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
+  const agentLauncher = yield* Effect.serviceOption(AgentConversationLauncher);
   const setupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const cloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
   const terminals = yield* TerminalManager.TerminalManager;
@@ -493,7 +496,7 @@ const make = Effect.gen(function* () {
     CommandId.make(`${commandId}:initial-message`);
 
   const validateReusableThread = Effect.fn("ThreadLaunchService.validateReusableThread")(function* (
-    input: ThreadLaunchInput,
+    input: ProjectThreadLaunchInput,
     threadId: ThreadId,
   ) {
     const projection = yield* threads

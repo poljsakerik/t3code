@@ -209,6 +209,14 @@ export function HomeRouteScreen() {
     );
   }
 
+  if (conversationMode === "agents")
+    return (
+      <View className="flex-1 bg-screen">
+        <AgentModeTabs />
+        <AgentConversations />
+      </View>
+    );
+
   return (
     <>
       <WorkspaceListHeader

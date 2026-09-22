@@ -1,3 +1,4 @@
+import { AgentConversation, AgentConversationOwner } from "./agentDefinitions.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
@@ -633,7 +634,8 @@ export const sameThreadGroup = (
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
-  projectId: ProjectId,
+  projectId: Schema.NullOr(ProjectId),
+  agent: Schema.optional(AgentConversation),
   title: TrimmedNonEmptyString,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
@@ -2878,7 +2880,8 @@ export type OrchestrationV2LatestVisibleMessageSummary =
 export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
-  projectId: ProjectId,
+  projectId: Schema.NullOr(ProjectId),
+  agent: Schema.optional(AgentConversationOwner),
   title: Schema.String,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
@@ -3746,7 +3749,8 @@ export const OrchestrationV2Command = Schema.Union([
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     threadId: ThreadId,
-    projectId: ProjectId,
+    projectId: Schema.NullOr(ProjectId),
+    agent: Schema.optional(AgentConversation),
     title: TrimmedNonEmptyString,
     titleRenamed: Schema.optional(Schema.Boolean),
     modelSelection: ModelSelection,
@@ -4773,6 +4777,21 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
     }),
   ),
 });
+export const AgentConversationLaunchInput = Schema.Struct({
+  commandId: CommandId,
+  creationSource: Schema.optional(OrchestrationV2CreationSource),
+  threadId: ThreadId,
+  agent: Schema.Struct({
+    agentId: TrimmedNonEmptyString,
+    sourceProjectId: Schema.NullOr(ProjectId),
+  }),
+  title: TrimmedNonEmptyString,
+  initialMessage: ProjectThreadLaunchInput.fields.initialMessage,
+});
+export const OrchestrationV2ThreadLaunchInput = Schema.Union([
+  ProjectThreadLaunchInput,
+  AgentConversationLaunchInput,
+]);
 export type OrchestrationV2ThreadLaunchInput = typeof OrchestrationV2ThreadLaunchInput.Type;
 
 export const OrchestrationV2ThreadLaunchResult = Schema.Struct({
@@ -5208,7 +5227,7 @@ export class OrchestrationV2ThreadLaunchError extends Schema.TaggedError<Orchest
   "OrchestrationV2ThreadLaunchError",
   {
     commandId: CommandId,
-    projectId: ProjectId,
+    projectId: Schema.NullOr(ProjectId),
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
     // Nothing was created: the requested thread id belongs to another thread, so retry with a new one.

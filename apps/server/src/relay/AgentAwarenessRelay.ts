@@ -367,7 +367,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       reason: "thread-not-found",
     };
   }
-  if (Option.isNone(input.project)) {
+  if (Option.isNone(input.project) && input.thread.value.agent === undefined) {
     return {
       projectId: input.thread.value.projectId,
       state: null,
@@ -440,7 +440,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
       }
       const state = projectThreadAwarenessV2({
         environmentId: input.environmentId,
-        project,
+        project: project ?? null,
         thread,
       });
       return (
@@ -746,9 +746,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       threadShell === null || threadShell.archivedAt !== null
         ? Option.none<AgentAwarenessThread>()
         : Option.some(threadShell);
-    const project = Option.isSome(thread)
-      ? yield* projects.getById(thread.value.projectId)
-      : Option.none<Project>();
+    const project =
+      Option.isSome(thread) && thread.value.projectId !== null
+        ? yield* projects.getById(thread.value.projectId)
+        : Option.none<Project>();
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,

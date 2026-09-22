@@ -980,8 +980,8 @@ describe("v2 thread shell lists", () => {
     harness.registry.set(harness.snapshotAtom(environmentId), snapshot);
     const membershipAtom = harness.threads.environmentThreadRefsByProjectAtom(environmentId);
     const listAtom = harness.threads.threadShellsForProjectRefsAtom([
-      { environmentId: remoteEnvironmentId, projectId: v2ThreadShell.projectId },
-      { environmentId, projectId: v2ThreadShell.projectId },
+      { environmentId: remoteEnvironmentId, projectId: v2ThreadShell.projectId! },
+      { environmentId, projectId: v2ThreadShell.projectId! },
     ]);
     const disposeList = harness.registry.mount(listAtom);
     try {

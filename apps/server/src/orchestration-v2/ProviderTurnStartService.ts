@@ -143,6 +143,7 @@ export function providerRuntimePolicyForRun(
   base: ProviderAdapterV2RuntimePolicy,
   run: Pick<OrchestrationV2Run, "workflowSkillAllowlist">,
 ): ProviderAdapterV2RuntimePolicy {
+  if (base.detachedConversation) return base;
   return ProviderAdapterV2RuntimePolicy.make({
     ...base,
     ...(run.workflowSkillAllowlist === undefined
@@ -1431,7 +1432,7 @@ export const layer: Layer.Layer<
         providerThread === undefined ||
         providerThread.providerSessionId === null ||
         message === undefined ||
-        checkpointScope === undefined
+        (checkpointScope === undefined && projection.thread.agent === undefined)
       ) {
         return yield* new ProviderTurnStartError({
           runId,

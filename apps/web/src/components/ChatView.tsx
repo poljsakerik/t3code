@@ -3105,7 +3105,7 @@ export default function ChatView(props: ChatViewProps) {
     !canOperateThread ||
     !activeThread ||
     !activeThreadHasCompactableConversation ||
-    !activeProject ||
+    (!activeProject && !isAgentConversation) ||
     !isServerThread ||
     !manualCompactionProviderAvailable ||
     isRevertingCheckpoint ||
@@ -4176,7 +4176,9 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={!isAgentConversation && !inlineRightPanelOwnsTitleBar}
+      showTerminalControl={!isAgentConversation}
+      showRightPanelControl={!isAgentConversation}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;

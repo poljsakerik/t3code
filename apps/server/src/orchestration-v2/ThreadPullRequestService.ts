@@ -388,7 +388,7 @@ export const make = Effect.gen(function* () {
       ([key, group]) =>
         Effect.gen(function* () {
           const first = group[0]!;
-          const project = projects.get(first.projectId);
+          const project = first.projectId === null ? undefined : projects.get(first.projectId);
           if (project === undefined) return finishBackfill(group);
           if (scheduled.has(key) && !scheduledLookups.has(key)) return;
           const { project: resolvedProject, repository } =

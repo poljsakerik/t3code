@@ -20,7 +20,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
   "RuntimePolicyResolveError",
   {
-    projectId: ProjectId,
+    projectId: Schema.NullOr(ProjectId),
     providerInstanceId: ProviderInstanceId,
     cause: Schema.optional(Schema.Defect()),
   },

@@ -196,7 +196,10 @@ const make = Effect.gen(function* () {
         return { status: "stale" as const };
       }
 
-      const project = yield* projects.get(projection.thread.projectId);
+      const project =
+        projection.thread.projectId === null
+          ? Option.none()
+          : yield* projects.get(projection.thread.projectId);
       if (Option.isNone(project)) {
         return { status: "failed" as const, message: "This thread's project no longer exists." };
       }

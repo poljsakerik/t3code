@@ -1794,7 +1794,11 @@ function latestStableRun(
 ): OrchestrationV2Run | null {
   return (
     projection.runs
-      .filter((run) => run.status === "completed" && run.checkpointId !== null)
+      .filter(
+        (run) =>
+          run.status === "completed" &&
+          (projection.thread.agent !== undefined || run.checkpointId !== null),
+      )
       .toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null
   );
 }
@@ -5483,7 +5487,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const workflowConfig =
-      command.workflowProfileId === undefined
+      command.workflowProfileId === undefined || command.projectId === null
         ? undefined
         : yield* Option.match(workflowConfigs, {
             onNone: () =>
@@ -5497,7 +5501,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             onSome: (service) =>
               service
                 .resolveProfile({
-                  projectId: command.projectId,
+                  projectId: command.projectId!,
                   profileId: command.workflowProfileId!,
                 })
                 .pipe(mapDispatchError(command)),
@@ -5535,6 +5539,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       creationSource: command.creationSource,
       id: command.threadId,
       projectId: command.projectId,
+      ...(command.agent === undefined ? {} : { agent: command.agent }),
       title: command.title,
       ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
       providerInstanceId: command.modelSelection.instanceId,

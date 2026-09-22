@@ -530,6 +530,7 @@ export interface ThreadFeedProps {
   readonly fitShortFeedToViewport?: boolean;
   readonly contentBottomInset?: number;
   readonly historyControls?: ThreadFeedHistoryControls;
+  readonly bottomAccessory?: ReactNode;
   readonly contentMaxWidth?: number;
   readonly contentSideInsets?: { readonly left: number; readonly right: number };
   readonly layoutVariant?: LayoutVariant;
@@ -5637,6 +5638,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               keyboardDismissDragOriginRef.current = null;
             }}
             scrollEventThrottle={16}
+            ListFooterComponent={<>{props.bottomAccessory}</>}
             ListHeaderComponent={
               <>
                 {usesNativeAutomaticInsets ? null : <View style={{ height: topContentInset }} />}

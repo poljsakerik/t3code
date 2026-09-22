@@ -5791,7 +5791,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             creationSource: "server",
           }),
           workflow: null,
-          interactionMode: "plan" as const,
+          ...APP_OWNED_SUBAGENT_MODES,
         };
         yield* emitEvent({
           type: "thread.created",

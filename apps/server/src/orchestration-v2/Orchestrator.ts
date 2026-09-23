@@ -1791,7 +1791,7 @@ function latestStartedRun(runs: ReadonlyArray<OrchestrationV2Run>): Orchestratio
 }
 
 function latestStableRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
 ): OrchestrationV2Run | null {
   return (
     projection.runs
@@ -1805,7 +1805,7 @@ function latestStableRun(
 }
 
 function runForSourcePoint(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "checkpoints">,
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "checkpoints">,
   sourcePoint: Extract<
     OrchestrationV2Command,
     { readonly type: "thread.fork" | "thread.merge_back" }

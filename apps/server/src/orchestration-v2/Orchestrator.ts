@@ -585,6 +585,8 @@ export function isProposedPlanImplementable(input: {
   return input.workflowStatus === "planned" && input.planStatus === "completed";
 }
 
+const agentMcpConnectionsEqual = Schema.toEquivalence(Schema.UndefinedOr(AgentMcpConnections));
+
 function workflowSkillAllowlistsEqual(
   left: ReadonlyArray<string> | undefined,
   right: ReadonlyArray<string> | undefined,

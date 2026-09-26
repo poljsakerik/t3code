@@ -195,6 +195,7 @@ interface StartThreadBootstrap {
     readonly branch: string | null;
     readonly worktreePath: string | null;
     readonly workflowProfileId?: string;
+    readonly workflowProfileScope?: "global" | "project";
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
@@ -1009,6 +1010,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       ...(bootstrap?.workflowProfileId === undefined
         ? {}
         : { workflowProfileId: bootstrap.workflowProfileId }),
+      ...(bootstrap?.workflowProfileScope === undefined
+        ? {}
+        : { workflowProfileScope: bootstrap.workflowProfileScope }),
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
       initialMessage: {

@@ -498,7 +498,6 @@ const PersistedDraftThreadState = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   workflowProfileId: Schema.optionalKey(Schema.String),
-  workflowProfileScope: Schema.optionalKey(Schema.Literals(["global", "project"])),
   branch: Schema.NullOr(Schema.String),
   worktreePath: Schema.NullOr(Schema.String),
   envMode: DraftThreadEnvModeSchema,
@@ -606,7 +605,6 @@ export interface DraftSessionState {
   runtimeMode: RuntimeMode;
   interactionMode: ProviderInteractionMode;
   workflowProfileId?: string;
-  workflowProfileScope?: "global" | "project";
   branch: string | null;
   worktreePath: string | null;
   envMode: DraftThreadEnvMode;
@@ -1924,11 +1922,6 @@ function createDraftThreadState(
       : existingThread?.workflowProfileId !== undefined
         ? { workflowProfileId: existingThread.workflowProfileId }
         : {}),
-    ...(options?.workflowProfileScope !== undefined
-      ? { workflowProfileScope: options.workflowProfileScope }
-      : existingThread?.workflowProfileScope !== undefined
-        ? { workflowProfileScope: existingThread.workflowProfileScope }
-        : {}),
     branch: nextBranch,
     worktreePath: nextWorktreePath,
     envMode:
@@ -3035,9 +3028,6 @@ function toHydratedDraftThreadState(
     ...(persistedDraftThread.workflowProfileId === undefined
       ? {}
       : { workflowProfileId: persistedDraftThread.workflowProfileId }),
-    ...(persistedDraftThread.workflowProfileScope === undefined
-      ? {}
-      : { workflowProfileScope: persistedDraftThread.workflowProfileScope }),
     branch: persistedDraftThread.branch,
     worktreePath: persistedDraftThread.worktreePath,
     envMode: persistedDraftThread.envMode,
@@ -3357,11 +3347,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : existing.workflowProfileId !== undefined
                   ? { workflowProfileId: existing.workflowProfileId }
                   : {}),
-              ...(options.workflowProfileScope !== undefined
-                ? { workflowProfileScope: options.workflowProfileScope }
-                : existing.workflowProfileScope !== undefined
-                  ? { workflowProfileScope: existing.workflowProfileScope }
-                  : {}),
               branch: nextBranch,
               worktreePath: nextWorktreePath,
               envMode:
@@ -3385,7 +3370,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               nextDraftThread.runtimeMode === existing.runtimeMode &&
               nextDraftThread.interactionMode === existing.interactionMode &&
               nextDraftThread.workflowProfileId === existing.workflowProfileId &&
-              nextDraftThread.workflowProfileScope === existing.workflowProfileScope &&
               nextDraftThread.branch === existing.branch &&
               nextDraftThread.worktreePath === existing.worktreePath &&
               nextDraftThread.envMode === existing.envMode &&

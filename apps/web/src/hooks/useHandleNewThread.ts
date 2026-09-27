@@ -89,9 +89,6 @@ function pickExplicitWorkspaceOptions(options: NewThreadWorkspaceOptions | undef
     ...(options?.envMode !== undefined || options?.startFromOrigin !== undefined
       ? { workspaceExplicit: true }
       : {}),
-    ...(options?.workflowProfileScope !== undefined
-      ? { workflowProfileScope: options.workflowProfileScope }
-      : {}),
   };
 }
 

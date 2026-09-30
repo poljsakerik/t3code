@@ -2791,7 +2791,7 @@ export function threadShellFromProjection(
     hasActionableProposedPlan: projection.plans.some(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
-    workflow: summarizeThreadWorkflow(projection.thread.workflow),
+    workflow: shellWorkflowSummary(projection.thread.workflow, projection.turnItems),
     pendingBackgroundTasks: [...pendingBackgroundTasks],
     ...(runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent")
       ? { runningSubagentCount }
@@ -2985,6 +2985,7 @@ type ShellThreadState = {
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
+  readonly workflow: OrchestrationV2ThreadShell["workflow"];
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly runningSubagentCount: number;
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
@@ -3087,7 +3088,7 @@ function shellFromState(input: {
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
-    workflow: summarizeThreadWorkflow(input.state.thread.workflow),
+    workflow: input.state.workflow,
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
     ...(input.state.runningSubagentCount > 0 ||
     (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false)
@@ -14468,6 +14469,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
+          workflow: shellWorkflowSummary(
+            thread.workflow,
+            pendingTurnItemsByThreadId.get(thread.id) ?? [],
+          ),
           pendingBackgroundTasks,
           runningSubagentCount,
           providerInstanceHistory: providerInstanceHistoryForShell({

@@ -5411,7 +5411,7 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
   }).pipe(Effect.provide(layerTest)),
 );
 
-for (const scenario of [
+describe.each([
   { name: "same thread" },
   { name: "new thread", newThread: true },
   { name: "verified workflow", workflow: true, status: "completed" },
@@ -5425,7 +5425,7 @@ for (const scenario of [
     differentProject: true,
     rejection: "different project",
   },
-] as const) {
+] as const)("%s", (scenario) => {
   const options: {
     newThread?: boolean;
     workflow?: boolean;
@@ -5440,8 +5440,8 @@ for (const scenario of [
     `resolves the selected implementation plan without hydrating history (${scenario.name})`,
     () =>
       Effect.gen(function* () {
-        const orchestrator = yield* OrchestratorV2;
-        const projections = yield* ProjectionStoreV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
         const sql = yield* SqlClient.SqlClient;
         const now = yield* DateTime.now;
         const sourceThreadId = ThreadId.make("thread:plan-source");
@@ -5551,7 +5551,7 @@ for (const scenario of [
         });
         if (options.rejection !== undefined) {
           const error = yield* Effect.flip(dispatch);
-          assert.instanceOf(error, OrchestratorDispatchError);
+          assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
           assert.include(String(error.cause), options.rejection);
           assert.isEmpty((yield* projections.getThreadRecords(targetThreadId, ["runs"])).runs);
           return;
@@ -5577,6 +5577,6 @@ for (const scenario of [
           assert.deepEqual(records.runs[0]?.modelSelection, implementerSelection);
           assert.include(records.messages[0]!.text, "Implement the approved plan completely.");
         }
-      }).pipe(Effect.provide(testLayer)),
+      }).pipe(Effect.provide(layerTest)),
   );
-}
+});

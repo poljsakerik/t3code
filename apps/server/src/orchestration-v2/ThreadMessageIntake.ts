@@ -381,8 +381,21 @@ export const makeAttachmentSender = Effect.gen(function* () {
 });
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
-  input: ThreadLaunch.ThreadLaunchInput,
+  request: ThreadLaunch.AnyThreadLaunchInput,
 ) {
+  // Agent conversations are created by their own launcher, from the agent's saved definition.
+  if ("agent" in request) {
+    const agentLauncher = yield* Effect.serviceOption(AgentConversationLauncher);
+    if (Option.isNone(agentLauncher))
+      return yield* new ThreadLaunch.ThreadLaunchError({
+        operation: "create-thread",
+        commandId: request.commandId,
+        projectId: null,
+        cause: "Agent conversations are unavailable on this server.",
+      });
+    return yield* agentLauncher.value.launch(request);
+  }
+  const input = request;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {

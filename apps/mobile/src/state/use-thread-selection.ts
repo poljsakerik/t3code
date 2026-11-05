@@ -200,7 +200,7 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
   }
   const selectedThreadCreation = creationUnchanged ? previousCreation : resolvedCreation;
   const selectedProjectRef: ScopedProjectRef | null =
-    selectedThread === null
+    selectedThread === null || selectedThread.projectId === null
       ? null
       : {
           environmentId: selectedThread.environmentId,

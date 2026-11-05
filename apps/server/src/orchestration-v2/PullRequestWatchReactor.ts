@@ -707,7 +707,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 
   const referenceOf = (group: WatchGroup) => {
     const first = group.targets[0]!;
-    return { projectId: first.thread.projectId, ...identityOf(first.link) };
+    // Grouping skips agent conversations, so every target here has a project.
+    return { projectId: first.thread.projectId!, ...identityOf(first.link) };
   };
 
   const fingerprintOf = (group: WatchGroup) =>

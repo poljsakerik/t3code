@@ -74,25 +74,19 @@ export class ThreadForkServiceV2 extends Context.Service<
   ThreadForkServiceV2Shape
 >()("t3/orchestration-v2/ThreadForkService/ThreadForkServiceV2") {}
 
-export const layer = Layer.effect(
-  ThreadForkServiceV2,
-  ThreadForkServiceV2.of({
-    plan: Effect.fn("ThreadForkService.plan")(function* (input) {
-      const { sourceRun } = input;
-      const sourceLineage = input.sourceProjection.thread.lineage;
-      // A task a linked environment delegated here is a subagent of a remote thread.
-      if (
-        input.sideChat &&
-        (sourceLineage.sideChat ||
-          sourceLineage.relationshipToParent === "subagent" ||
-          input.sourceProjection.thread.delegatedFrom !== undefined)
+export const layer: Layer.Layer<ThreadForkServiceV2, never, FileSystem.FileSystem | Path.Path> =
+  Layer.effect(
+    ThreadForkServiceV2,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      // An agent conversation's fork gets its own copy of the agent's folder, so the two never share files.
+      const copyAgent = Effect.fn("ThreadForkService.copyAgent")(function* (
+        sourceAgent: NonNullable<OrchestrationV2AppThread["agent"]>,
       ) {
-        return yield* new ThreadForkPlanError({
-          sourceThreadId: input.sourceProjection.thread.id,
-          targetThreadId: input.targetThreadId,
-          cause: sourceLineage.sideChat
-            ? "A side chat cannot start another side chat."
-            : "A subagent cannot start a side chat.",
+        const directory = yield* fs.makeTempDirectory({
+          directory: path.dirname(sourceAgent.directory),
+          prefix: "conversation-",
         });
       }
       if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
@@ -207,5 +201,4 @@ export const layer = Layer.effect(
       };
       return { targetThread, transfer };
     }),
-  }),
-);
+  );

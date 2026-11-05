@@ -1072,7 +1072,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
-    if (!activeProject) {
+    if (!activeProject && !isAgentConversation) {
       toastManager.add(
         stackedThreadToast({
           type: "warning",
@@ -1155,7 +1155,7 @@ export function useComposerSend(input: ComposerSendInput) {
       sendQueuesBehindSetup,
       isServerThread,
       activeMessageCount,
-      sendEnvMode,
+      sendEnvMode: isAgentConversation ? "local" : sendEnvMode,
       worktreePath: activeThread.worktreePath,
       activeThreadBranch,
       projectIsGitRepo,
@@ -1545,7 +1545,7 @@ export function useComposerSend(input: ComposerSendInput) {
       usesAttachmentUploads: turnUsesAttachmentUploads,
       draftTarget: composerDraftTarget,
     });
-    if (multipleModelSelections !== null) {
+    if (multipleModelSelections !== null && activeProject) {
       await sendToMultipleModels({
         threadId: threadIdForSend,
         project: activeProject,

@@ -1077,6 +1077,47 @@ export function sameProvidersIgnoringCheckedAt(
   return true;
 }
 
+/** Agent conversations resolve their own workspace; project launches pass every option through. */
+export function buildThreadLaunchServiceInput(
+  input: OrchestrationV2ThreadLaunchInput,
+): ThreadLaunchService.AnyThreadLaunchInput {
+  if ("agent" in input)
+    return { ...input, createdBy: "user", creationSource: input.creationSource ?? "web" };
+  return {
+    commandId: input.commandId,
+    ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+    ...(input.reuseExistingThread === undefined
+      ? {}
+      : { reuseExistingThread: input.reuseExistingThread }),
+    projectId: input.projectId,
+    title: input.title,
+    ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
+    modelSelection: input.modelSelection,
+    runtimeMode: input.runtimeMode,
+    interactionMode: input.interactionMode,
+    ...(input.workflowProfileId === undefined
+      ? {}
+      : { workflowProfileId: input.workflowProfileId }),
+    workspaceStrategy: input.workspaceStrategy,
+    ...(input.initialMessage === undefined
+      ? {}
+      : {
+          initialMessage: {
+            ...(input.initialMessage.messageId === undefined
+              ? {}
+              : { messageId: input.initialMessage.messageId }),
+            text: input.initialMessage.text,
+            attachments: input.initialMessage.attachments,
+            ...(input.initialMessage.context === undefined
+              ? {}
+              : { context: input.initialMessage.context }),
+          },
+        }),
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+  };
+}
+
 function unexpectedCompatibilityError(error: never): never {
   throw new Error(`Unhandled compatibility error: ${String(error)}`);
 }
@@ -2486,6 +2527,7 @@ export const layerServerConfigWsRpc = (options: {
             : { managedPolicy: serverSettings.managedPolicy }),
           ...(refusedUpdates.length === 0 ? {} : { refusedUpdates }),
           shellResumeCompletionMarker: true,
+          agentConversations: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
           shellOlderSettled: true,

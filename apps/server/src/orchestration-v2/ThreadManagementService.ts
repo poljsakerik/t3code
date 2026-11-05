@@ -435,7 +435,7 @@ export class ThreadManagementWorktreeRestoreError extends Schema.TaggedError<Thr
 export class ThreadManagementProviderInstanceDisabledError extends Schema.TaggedError<ThreadManagementProviderInstanceDisabledError>()(
   "ThreadManagementProviderInstanceDisabledError",
   {
-    projectId: ProjectId,
+    projectId: Schema.NullOr(ProjectId),
     instanceId: ProviderInstanceId,
   },
 ) {
@@ -620,12 +620,13 @@ export interface ThreadManagementServiceShape {
     readonly json: string;
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
   readonly assertProviderInstanceEnabled: (input: {
-    readonly projectId: ProjectId;
+    /** Null for agent conversations, which use machine-level enablement. */
+    readonly projectId: ProjectId | null;
     readonly commandId: CommandId;
     readonly instanceId: ProviderInstanceId;
   }) => Effect.Effect<void, ThreadManagementProviderInstanceDisabledError>;
   readonly isProviderInstanceEnabledForProject: (input: {
-    readonly projectId: ProjectId;
+    readonly projectId: ProjectId | null;
     readonly instanceId: ProviderInstanceId;
   }) => Effect.Effect<boolean>;
   /** Receipt replays start no work; skip enablement checks with the same command id so settings cannot reject accepted retries. */

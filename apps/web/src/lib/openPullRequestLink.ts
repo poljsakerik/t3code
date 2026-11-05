@@ -179,7 +179,7 @@ export function useOpenChangeRequestLink(
     };
     const commitThread = resolvedThreadRef ? readThreadShell(resolvedThreadRef) : null;
     const commitProject =
-      commitThread && resolvedThreadRef
+      commitThread && commitThread.projectId !== null && resolvedThreadRef
         ? readProject({
             environmentId: resolvedThreadRef.environmentId,
             projectId: commitThread.projectId,

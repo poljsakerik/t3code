@@ -57,6 +57,8 @@ interface ComposerSelectionInput {
     SetStateAction<Record<string, boolean>>
   >;
   readonly scheduleComposerFocus: () => void;
+  /** Agent conversations keep the agent's configured model and modes. */
+  readonly isAgentConversation: boolean;
 }
 
 export function rememberedModelOptions(instanceId: ProviderInstanceId, model: string) {
@@ -86,6 +88,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus,
+    isAgentConversation,
   } = input;
   const messages = useMessages();
   const navigate = useNavigate();

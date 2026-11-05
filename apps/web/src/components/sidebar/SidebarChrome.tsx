@@ -97,16 +97,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
             </div>
           ) : null}
         </div>
-        {pillLabel ? (
-          <Badge
-            className="relative z-10 ml-1 hidden @[15rem]/sidebar-header:inline-flex"
-            data-environment-identification="pill"
-            size="sm"
-            variant="secondary"
-          >
-            {pillLabel}
-          </Badge>
-        ) : null}
       </div>
       {!pathname.startsWith("/settings") ? <AgentModeTabs /> : null}
     </>
@@ -219,23 +209,6 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
       >
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
         {"Code"}
-      </span>
-    </Link>
-  );
-}
-
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
-  return (
-    // Center the visible capitals, without the font's ascender/descender space.
-    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
-      <span
-        className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic]",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
-        )}
-      >
-        Code
       </span>
     </span>
   );

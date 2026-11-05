@@ -731,6 +731,24 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
   );
 });
 
+/**
+ * Fork builds recorded AgentConversations as migration 57, an id upstream later gave to
+ * ScheduledTaskWebhooks. Forget that record so upstream's 57 onward run; migration 80 then
+ * sees the nullable column and does nothing.
+ */
+const reconcileForkAgentConversationsMigration = Effect.fn(
+  "reconcileForkAgentConversationsMigration",
+)(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (tables.length === 0) return;
+  yield* sql`
+    DELETE FROM effect_sql_migrations WHERE migration_id = 57 AND name = 'AgentConversations'
+  `;
+});
+
 const run = Migrator.make({});
 
 export interface RunMigrationsOptions {

@@ -317,7 +317,14 @@ export const derive: IdAllocatorV2Derive = {
     TurnItemId.make(joinId("turn-item", "delegated-task", input.commandId)),
   workflowReviewerNode: (input) =>
     NodeId.make(
-      joinId("node", "workflow-reviewer", input.threadId, "revision", input.revision, input.reviewerId),
+      joinId(
+        "node",
+        "workflow-reviewer",
+        input.threadId,
+        "revision",
+        input.revision,
+        input.reviewerId,
+      ),
     ),
   workflowVerificationTurnItem: (input) =>
     TurnItemId.make(

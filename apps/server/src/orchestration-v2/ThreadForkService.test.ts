@@ -138,7 +138,7 @@ const planFork = (
       creationSource: "mobile",
       createdAt: forkCreatedAt,
     });
-  }).pipe(Effect.provide(ThreadForkService.layer));
+  }).pipe(Effect.provide(ThreadForkService.layer.pipe(Layer.provide(NodeServices.layer))));
 
 it.effect("resets a fork's pin, snooze, settle and delegation state but keeps its origin", () =>
   Effect.gen(function* () {
@@ -239,7 +239,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       threadId: sourceThreadId,
       runId: sourceRunId,
     });
-  }).pipe(Effect.provide(layer.pipe(Layer.provide(NodeServices.layer)))),
+  }).pipe(Effect.provide(ThreadForkService.layer.pipe(Layer.provide(NodeServices.layer)))),
 );
 
 it.effect("does not carry the source's rollback, limit recovery, move or title job state", () =>
@@ -386,4 +386,53 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
     ).pipe(Effect.flip);
     assert.equal(fromDelegated.cause, "A subagent cannot start a side chat.");
   }),
+);
+
+it.effect("gives an agent fork independent files while retaining its saved setup", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-fork-" }),
+    );
+    const directory = path.join(root, "original");
+    yield* fs.makeDirectory(path.join(directory, "skills/writer"), { recursive: true });
+    yield* fs.writeFileString(
+      path.join(directory, "skills/writer/reference.md"),
+      "Original guidance",
+    );
+    const sourceRun = makeSourceRun("completed");
+    const sourceThread = {
+      ...makeSourceThread(),
+      projectId: null,
+      branch: null,
+      worktreePath: null,
+      agent: {
+        owner: { agentId: ".t3/agents/writer", sourceProjectId: null, name: "Writer" },
+        definition: {
+          id: ".t3/agents/writer",
+          name: "Writer",
+          instructions: `Use ${directory}/skills/writer/reference.md`,
+          skills: [],
+          modelSelection,
+        },
+        directory,
+      },
+    };
+    const { targetThread } = yield* planFork(sourceRun, {
+      ...makeSourceProjection(sourceRun),
+      thread: sourceThread,
+    });
+    assert.deepEqual(targetThread.agent?.owner, sourceThread.agent.owner);
+    assert.isNull(targetThread.projectId);
+    assert.notEqual(targetThread.agent?.directory, directory);
+    assert.notInclude(targetThread.agent!.definition.instructions, directory);
+    const forkResource = path.join(targetThread.agent!.directory, "skills/writer/reference.md");
+    assert.equal(yield* fs.readFileString(forkResource), "Original guidance");
+    yield* fs.writeFileString(forkResource, "Fork guidance");
+    assert.equal(
+      yield* fs.readFileString(path.join(directory, "skills/writer/reference.md")),
+      "Original guidance",
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

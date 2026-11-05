@@ -1103,6 +1103,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
       // Omitting the reviewer on resume preserves the previous Auto reviewer.
       approvalsReviewer,
       ...(approvalPolicy === undefined ? {} : { approvalPolicy }),
+      // An agent conversation's permission profile is its sandbox; a turn policy would replace it.
       ...(input.runtimePolicy.detachedConversation || sandboxPolicy === undefined
         ? {}
         : { sandboxPolicy }),
@@ -1116,6 +1117,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
         settings: {
           model: input.modelSelection.model,
           ...(effort === undefined ? {} : { reasoning_effort: effort }),
+          // An agent conversation keeps its agent's frozen instructions on every turn.
+          ...(input.runtimePolicy.agentInstructions === undefined
+            ? {}
+            : { developer_instructions: input.runtimePolicy.agentInstructions }),
         },
       },
     });
@@ -1969,7 +1974,7 @@ function codexMcpServerNames(config: {
   };
 }
 
-function codexThreadRuntimeParams(input: {
+export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly mcpServerNames?: CodexMcpServerNames;
@@ -5136,7 +5141,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
               ),
             resolveAttachmentPath: (attachment) =>
-              resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
+              resolveAttachmentPath({ attachmentsDir, attachment }),
           });
           if (text.length > 0) {
             inputItems.push({

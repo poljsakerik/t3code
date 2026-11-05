@@ -1878,7 +1878,9 @@ export const layer = Layer.effect(
                     : threadManagement.getThreadShell(threadId).pipe(
                         Effect.orElseSucceed(() => null),
                         Effect.flatMap((shell) =>
-                          shell === null || shell.projectId === projectId
+                          shell === null ||
+                          shell.projectId === null ||
+                          shell.projectId === projectId
                             ? Effect.fail(error)
                             : sendBound(threadId, shell.projectId, retries - 1),
                         ),

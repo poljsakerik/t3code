@@ -1317,7 +1317,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProvider,
     selectedProviderModels,
     composerModelOptions,
-    selectedModel,
+    selectedModel: draftSelectedModel,
     composerProviderState,
   } = useComposerProviderModel({
     providerStatuses,
@@ -1337,6 +1337,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     lockedInstanceId:
       activeThreadModelSelection?.instanceId ?? activeThread?.runtime?.providerInstanceId,
   });
+  const selectedModel =
+    fixedAgent && activeThreadModelSelection
+      ? activeThreadModelSelection.model
+      : draftSelectedModel;
   const noProviderAvailable =
     selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
@@ -4685,6 +4689,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }, []);
 
   const openModelPicker = () => {
+    if (fixedAgent) return;
     if (composerControlsHidden) {
       if (composerBlurFrameRef.current !== null) {
         window.cancelAnimationFrame(composerBlurFrameRef.current);

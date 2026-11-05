@@ -259,6 +259,8 @@ import {
 } from "../previewMiniPlayerStore";
 import { threadPullRequestPanelTarget } from "./pullRequest/pullRequestDetail.logic";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
+import { openRequestReviewDialog, RequestReviewDialogHost } from "./RequestReviewDialog";
+import { requestNewAgentConversation } from "../agentConversationNavigation";
 import { GuestPendingMessages } from "./chat/GuestShareControls";
 import {
   ThreadHandoffFollower,
@@ -4000,6 +4002,19 @@ export default function ChatView(props: ChatViewProps) {
       .join(" · ") || null;
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
+  // A settled run that no review has covered yet can be sent to reviewers.
+  const requestReviewAccessory =
+    activeThreadRef !== null && serverProjection !== null && reviewableRun(serverProjection) ? (
+      <div className="chat-content-lane py-3">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => openRequestReviewDialog(activeThreadRef)}
+        >
+          Request review
+        </Button>
+      </div>
+    ) : null;
   const timelineFooter =
     !mergeBackPending &&
     !hasThreadNow &&

@@ -950,7 +950,7 @@ export const layer: Layer.Layer<
       function* (input: {
         readonly run: OrchestrationV2Run;
         readonly rootNode: OrchestrationV2ExecutionNode;
-        readonly checkpointScope: OrchestrationV2CheckpointScope;
+        readonly checkpointScope: OrchestrationV2CheckpointScope | null;
         readonly providerThread: OrchestrationV2ProviderThread;
         readonly attempt: OrchestrationV2RunAttempt;
         readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -1412,7 +1412,10 @@ export const layer: Layer.Layer<
             : undefined;
         // Startup failure and stream shutdown can report the same attempt.
         const refreshAfterTurn = yield* Effect.cached(
-          finalizationObserver.refreshAfterTurn(input.appThread.projectId).pipe(
+          (input.appThread.projectId === null
+            ? Effect.void
+            : finalizationObserver.refreshAfterTurn(input.appThread.projectId)
+          ).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("failed to refresh pull requests after run termination", {
                 threadId: input.run.threadId,

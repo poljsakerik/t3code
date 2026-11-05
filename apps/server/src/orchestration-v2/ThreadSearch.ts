@@ -675,7 +675,8 @@ const LatestUserMessageRow = Schema.Struct({
 
 export interface ThreadSearchHit {
   readonly threadId: ThreadId;
-  readonly projectId: ProjectId;
+  /** Null for agent conversations. */
+  readonly projectId: ProjectId | null;
   readonly title: string;
   readonly source: "title" | OrchestrationThreadSearchSource;
   readonly snippet?: string;

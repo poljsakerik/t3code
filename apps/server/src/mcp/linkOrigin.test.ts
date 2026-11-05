@@ -385,7 +385,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
             createdAt: thread.createdAt,
           }),
         ),
-        Effect.provide(ThreadForkService.layer),
+        Effect.provide(ThreadForkService.layer.pipe(Layer.provide(NodeServices.layer))),
       );
       assert.deepEqual(fork.targetThread.linkOrigin, shell?.linkOrigin);
 

@@ -59,6 +59,8 @@ interface ChatHeaderProps {
   activeThreadId: ThreadId;
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
+  /** Set for a direct conversation with a configured agent. */
+  agentName?: string | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
@@ -91,6 +93,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadId,
   activeThreadTitle,
   activeThreadLinkOrigin,
+  agentName,
   isServerThread,
   activeProject,
   originTitle,
@@ -405,6 +408,21 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
+        {agentName ? (
+          <>
+            <WorkspaceBreadcrumbItem className="shrink">
+              <button
+                type="button"
+                onClick={onNewThreadInProject}
+                aria-label={`New conversation with ${agentName}`}
+                className="max-w-40 truncate rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                {agentName}
+              </button>
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbSeparator />
+          </>
+        ) : null}
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
           {renamingTitle !== null ? (
             <input
@@ -485,6 +503,17 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {workflowProfileName !== null ? (
+        <Badge
+          variant="success"
+          size="control"
+          title={`Verified workflow · ${workflowProfileName}`}
+          className="max-w-[45%] shrink-0"
+        >
+          <ShieldCheckIcon aria-hidden />
+          <span className="truncate">Verified workflow · {workflowProfileName}</span>
+        </Badge>
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

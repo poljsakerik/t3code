@@ -1,4 +1,10 @@
 import {
+  AgentSkillInstallInput,
+  AgentSkillRemoveInput,
+  AgentSkillSearchInput,
+  AgentSkillSearchResult,
+} from "./agentDefinitions.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -565,6 +571,15 @@ import {
 } from "./agentDefinitions.ts";
 
 export const WS_METHODS = {
+  agentSkillsSearch: "agentSkills.search",
+  agentSkillsInstall: "agentSkills.install",
+  agentSkillsRemove: "agentSkills.remove",
+  agentDefinitionsList: "agentDefinitions.list",
+  agentDefinitionsCatalog: "agentDefinitions.catalog",
+  agentDefinitionsGet: "agentDefinitions.get",
+  agentDefinitionsCreate: "agentDefinitions.create",
+  agentDefinitionsUpdate: "agentDefinitions.update",
+  workflowsListProfiles: "workflows.listProfiles",
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
@@ -3054,6 +3069,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeProjectClonesRpc,
   WsProjectsListEntriesRpc,
   WsProjectsListIgnoredFilesRpc,
+  WsWorkflowsListProfilesRpc,
+  WsAgentSkillsSearchRpc,
+  WsAgentSkillsInstallRpc,
+  WsAgentSkillsRemoveRpc,
+  WsAgentDefinitionsListRpc,
+  WsAgentDefinitionsCatalogRpc,
+  WsAgentDefinitionsGetRpc,
+  WsAgentDefinitionsCreateRpc,
+  WsAgentDefinitionsUpdateRpc,
   WsProjectsReadFileRpc,
   WsProjectsSearchContentsRpc,
   WsProjectsSearchEntriesRpc,

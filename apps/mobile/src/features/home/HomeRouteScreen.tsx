@@ -90,6 +90,8 @@ export function HomeRouteScreen() {
       visible,
     ),
   );
+  // Agent conversations have their own list behind the Agents tab.
+  const threads = allThreads.filter((thread) => thread.agent === undefined);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();

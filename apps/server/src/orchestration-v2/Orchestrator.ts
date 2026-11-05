@@ -2517,7 +2517,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "contextTransfers",
         ],
         {
-          turnItemTypes: ["user_message", "error"],
+          turnItemTypes: ["user_message", "error", "workflow_verification"],
           messageRoles: ["user"],
           omitSettledLeafNodes: true,
           // Commands here read only undelivered or active tasks; a dispatcher thread keeps
@@ -4157,15 +4157,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         storedProviderThread.id !== queuedProviderThread.id ||
         attempt.providerInstanceId !== queuedRun.providerInstanceId
           ? [
-              {
-                type: "checkpoint-scope.created",
-                threadId,
-                runId: queuedRun.id,
-                nodeId: rootNodeId,
-                providerInstanceId: queuedRun.providerInstanceId,
-                occurredAt: now,
-                payload: { ...checkpointScope, providerThreadId: queuedProviderThread.id },
-              },
+              // Agent conversations have no workspace, so they have no checkpoint scope.
+              ...(checkpointScope === null
+                ? []
+                : [
+                    {
+                      type: "checkpoint-scope.created" as const,
+                      threadId,
+                      runId: queuedRun.id,
+                      nodeId: rootNodeId,
+                      providerInstanceId: queuedRun.providerInstanceId,
+                      occurredAt: now,
+                      payload: { ...checkpointScope, providerThreadId: queuedProviderThread.id },
+                    },
+                  ]),
               {
                 type: "node.updated",
                 threadId,
@@ -4176,7 +4181,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 payload: {
                   ...rootNode,
                   providerThreadId: queuedProviderThread.id,
-                  checkpointScopeId: checkpointScope.id,
+                  checkpointScopeId: checkpointScope?.id ?? null,
                 },
               },
               {
@@ -5488,6 +5493,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
+    if (
+      (command.projectId === null) !== (command.agent !== undefined) ||
+      (command.agent !== undefined &&
+        (command.branch !== null ||
+          command.worktreePath !== null ||
+          command.workflowProfileId !== undefined))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "A thread must have exactly one owner; agent conversations cannot have a project workspace or workflow.",
+      });
+    }
     const now = yield* DateTime.now;
     const workflowConfig =
       command.workflowProfileId === undefined || command.projectId === null
@@ -6309,6 +6328,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is a subagent; its parent thread watches pull requests.`,
       });
     }
+    if (
+      thread.agent !== undefined &&
+      (command.type === "thread.model-selection.set" ||
+        command.type === "provider.switch" ||
+        command.type === "thread.runtime-mode.set" ||
+        command.type === "thread.interaction-mode.set" ||
+        command.type.startsWith("thread.pull-request") ||
+        (command.type === "thread.metadata.update" &&
+          (command.branch !== undefined ||
+            command.worktreePath !== undefined ||
+            command.linkedPullRequest !== undefined)))
+    )
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "Agent conversations keep their saved model and execution policy and have no project workspace.",
+      });
     // Agent watches use the latest executed run to catch calls racing Stop; users can still watch.
     if (
       command.type === "thread.pull-request.watch" &&
@@ -8149,6 +8186,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (threadHasUnfinishedWork(projection)) {
       return yield* reject("still has work in progress. Finish or stop it first.");
     }
+    if (thread.projectId === null) {
+      return yield* reject("is an agent conversation and has no project.");
+    }
     const current = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
     const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
     if (Option.isNone(target) || target.value.deletedAt !== null) {
@@ -9339,7 +9379,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerTurnId: null,
       nativeItemRef: null,
       runtimeRequestId: null,
-      checkpointScopeId: checkpointScope.id,
+      checkpointScopeId: checkpointScope?.id ?? null,
       startedAt: null,
       completedAt: null,
     };
@@ -10341,6 +10381,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "Notifications must be server- or provider-created queued messages.",
       });
     }
+    if (workflowSkillAllowlist !== undefined || agentMcpConnections !== undefined) {
+      const adapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorProviderAdapterError({
+              commandId: command.commandId,
+              providerInstanceId: modelSelection.instanceId,
+              cause,
+            }),
+        ),
+      );
+      // Only the Codex and Claude adapters pass authored MCP connections to their runtimes.
+      if (
+        agentMcpConnections !== undefined &&
+        adapter.driver !== "codex" &&
+        adapter.driver !== "claudeAgent"
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Provider ${adapter.driver} does not support authored agent MCP connections.`,
+        });
+      }
+      if (workflowSkillAllowlist !== undefined && adapter.workflowSkillIsolation !== "native") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Provider ${adapter.driver} cannot enforce an exclusive workflow skill allowlist.`,
+        });
+      }
+    }
     let delegatedCompletion: OrchestrationV2ConversationMessage["delegatedCompletion"] | undefined;
     if (command.delegatedCompletion !== undefined) {
       const requestedCompletion = command.delegatedCompletion;
@@ -10517,12 +10588,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.sourcePlanRef === undefined
         ? null
         : yield* getProjectionWithPendingEvents(command.sourcePlanRef.threadId, events);
+    // Command projections omit stored plans; prefer an update already applied by this command's
+    // events, then load only the selected plan.
     const sourcePlanArtifact =
       command.sourcePlanRef === undefined
         ? undefined
-        : yield* projectionStore
+        : (sourcePlanProjection?.plans.find((plan) => plan.id === command.sourcePlanRef?.planId) ??
+          (yield* projectionStore
             .getPlan(command.sourcePlanRef.threadId, command.sourcePlanRef.planId)
-            .pipe(mapDispatchError(command));
+            .pipe(mapDispatchError(command))));
     const sourcePlan = sourcePlanArtifact?.kind === "proposed_plan" ? sourcePlanArtifact : null;
     if (command.sourcePlanRef !== undefined && sourcePlan === null) {
       return yield* new OrchestratorDispatchError({
@@ -10746,6 +10820,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (shouldQueue) {
+      if (workflowRuntimePolicyChanged) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "A workflow role with a different skill allowlist or MCP connections cannot be queued on the active provider thread.",
+        });
+      }
       if (pendingMergeBackTransfers.length > 0) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -10844,7 +10926,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
       const rootNodeId = idAllocator.derive.rootNode({ runId });
       const checkpointScope =
-        queueBehindRun.status === "preparing" || worktreeMissingRun !== undefined
+        queueBehindRun.status === "preparing" ||
+        worktreeMissingRun !== undefined ||
+        projection.thread.agent !== undefined
           ? null
           : yield* resolveCheckpointCwd(projection.thread, modelSelection).pipe(
               Effect.flatMap((cwd) =>
@@ -10907,6 +10991,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal,
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
+        ...(agentMcpConnections === undefined ? {} : { agentMcpConnections }),
+        ...(workflowSkillAllowlist === undefined
+          ? {}
+          : { workflowSkillAllowlist: [...workflowSkillAllowlist] }),
         providerThreadId: queuedProviderThread.id,
         userMessageId: command.messageId,
         rootNodeId,
@@ -11212,12 +11300,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.thread.historyOrigin === "v1_import" && contextBoundary === 0
         ? yield* readHandoffItems(command.threadId, [null])
         : [];
-    const isProviderSwitch =
+    const providerInstanceChanged =
       activeProviderThread !== undefined &&
       activeProviderThread.providerInstanceId !== modelSelection.instanceId;
+    // A workflow role with a different skill or MCP policy needs a fresh provider thread too.
+    const isProviderSwitch =
+      activeProviderThread !== undefined &&
+      (providerInstanceChanged || workflowRuntimePolicyChanged);
     // Account overlays share native history. Selection commands may already
     // have updated the app thread, so classify against the native thread's owner.
-    const providerSwitchPlan = isProviderSwitch
+    const providerSwitchPlan = providerInstanceChanged
       ? yield* providerSwitchService
           .plan({
             projection: {
@@ -11347,7 +11439,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* ensureProviderCanChange(command, projection.thread);
       }
       const checkpointScope =
-        dispatchMode.type === "defer_start"
+        dispatchMode.type === "defer_start" || projection.thread.agent !== undefined
           ? null
           : yield* resolveCheckpointCwd(projection.thread, modelSelection).pipe(
               mapDispatchError(command),
@@ -11369,6 +11461,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal,
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
+        ...(agentMcpConnections === undefined ? {} : { agentMcpConnections }),
+        ...(workflowSkillAllowlist === undefined
+          ? {}
+          : { workflowSkillAllowlist: [...workflowSkillAllowlist] }),
         providerThreadId,
         userMessageId: command.messageId,
         rootNodeId,
@@ -11810,6 +11906,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               providerInstanceId: modelSelection.instanceId,
               capabilities: forkCapabilities,
               sameProvider:
+                workflowSkillAllowlist === undefined &&
                 pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
               hasStrongNativeSource:
                 sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
@@ -12313,7 +12410,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerTurnId: null,
       nativeItemRef: null,
       runtimeRequestId: null,
-      checkpointScopeId: checkpointScope.id,
+      checkpointScopeId: checkpointScope?.id ?? null,
       startedAt: null,
       completedAt: null,
     };
@@ -12669,15 +12766,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: rootNode,
     });
-    yield* emitEvent({
-      type: "checkpoint-scope.created",
-      threadId: command.threadId,
-      runId,
-      nodeId: rootNodeId,
-      providerInstanceId: modelSelection.instanceId,
-      occurredAt: now,
-      payload: checkpointScope,
-    });
+    if (checkpointScope !== null) {
+      yield* emitEvent({
+        type: "checkpoint-scope.created",
+        threadId: command.threadId,
+        runId,
+        nodeId: rootNodeId,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: checkpointScope,
+      });
+    }
     if (handoffTurnItem !== null) {
       yield* emitEvent({
         type: "turn-item.updated",
@@ -12881,7 +12980,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           createdBy: command.createdBy,
           creationSource: command.creationSource,
         }),
-        ...(review ? { workflow: null } : {}),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
@@ -13057,6 +13155,281 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     },
   );
+
+  // Both review entry points supply their own context and identity. This only
+  // creates the owned reviewer and queues its first turn in the caller's transaction.
+  const launchThreadReview = Effect.fn("orchestrationV2.launchThreadReview")(function* (
+    input: {
+      readonly command: Extract<
+        OrchestrationV2Command,
+        { readonly type: "thread.review" | "workflow.update" }
+      >;
+      readonly parentThread: OrchestrationV2AppThread;
+      readonly parentRun: OrchestrationV2Run;
+      readonly parentNode: OrchestrationV2ExecutionNode;
+      readonly reviewer: ResolvedAgentDefinition;
+      readonly childThreadId: ThreadId;
+      readonly reviewerNodeId: NodeId;
+      readonly startCommandId: CommandId;
+      readonly messageId: MessageId;
+      readonly task: string;
+      readonly context: string;
+      readonly existingThread?: OrchestrationV2AppThread;
+    },
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const {
+      command,
+      parentThread,
+      parentRun,
+      parentNode,
+      reviewer,
+      childThreadId,
+      reviewerNodeId,
+    } = input;
+    const adapter = yield* providerAdapters
+      .get(reviewer.modelSelection.instanceId)
+      .pipe(mapDispatchError(command));
+    const now = yield* DateTime.now;
+    const prompt = reviewerPrompt({
+      instructions: reviewer.instructions,
+      task: input.task,
+      context: input.context,
+    });
+    const childThread: OrchestrationV2AppThread = {
+      ...(input.existingThread ??
+        makeSubagentChildThread({
+          parentThread,
+          childThreadId,
+          parentNodeId: reviewerNodeId,
+          activeProviderThreadId: null,
+          providerInstanceId: reviewer.modelSelection.instanceId,
+          modelSelection: reviewer.modelSelection,
+          title: `Review · ${reviewer.name}`,
+          now,
+          createdBy: command.createdBy,
+          creationSource: command.creationSource,
+        })),
+      workflow: null,
+      // Reviews are unattended inspections. Plan mode restricts provider tools;
+      // the shared review prompt carries the no-edit instruction instead.
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      updatedAt: now,
+    };
+    const node: OrchestrationV2ExecutionNode = {
+      id: reviewerNodeId,
+      threadId: parentThread.id,
+      runId: parentRun.id,
+      parentNodeId: parentNode.id,
+      rootNodeId: parentNode.rootNodeId,
+      kind: "subagent",
+      status: "running",
+      countsForRun: false,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+      startedAt: now,
+      completedAt: null,
+    };
+    const subagent: OrchestrationV2Subagent = {
+      id: reviewerNodeId,
+      threadId: parentThread.id,
+      runId: parentRun.id,
+      parentNodeId: parentNode.id,
+      origin: "app_owned",
+      createdBy: command.createdBy,
+      driver: adapter.driver,
+      providerInstanceId: reviewer.modelSelection.instanceId,
+      providerThreadId: null,
+      childThreadId,
+      nativeTaskRef: null,
+      prompt,
+      title: reviewer.name,
+      role: "Reviewer",
+      model: reviewer.modelSelection.model,
+      completionDelivery: { state: "disposed", observedByRunId: null },
+      status: "running",
+      result: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      type: input.existingThread ? "thread.metadata-updated" : "thread.created",
+      threadId: childThreadId,
+      driver: adapter.driver,
+      providerInstanceId: reviewer.modelSelection.instanceId,
+      occurredAt: now,
+      payload: childThread,
+    });
+    yield* emitEvent({
+      type: "node.updated",
+      threadId: parentThread.id,
+      runId: parentRun.id,
+      nodeId: reviewerNodeId,
+      driver: adapter.driver,
+      providerInstanceId: reviewer.modelSelection.instanceId,
+      occurredAt: now,
+      payload: node,
+    });
+    yield* emitEvent({
+      type: "subagent.updated",
+      threadId: parentThread.id,
+      runId: parentRun.id,
+      nodeId: reviewerNodeId,
+      driver: adapter.driver,
+      providerInstanceId: reviewer.modelSelection.instanceId,
+      occurredAt: now,
+      payload: subagent,
+    });
+    yield* dispatchMessage(
+      {
+        type: "message.dispatch",
+        commandId: input.startCommandId,
+        threadId: childThreadId,
+        messageId: input.messageId,
+        text: prompt,
+        attachments: [],
+        modelSelection: reviewer.modelSelection,
+        workflowSkillAllowlist: reviewer.skills,
+        ...(reviewer.mcpConnections === undefined
+          ? {}
+          : { agentMcpConnections: reviewer.mcpConnections }),
+        dispatchMode: { type: "start_immediately" },
+        createdBy: command.createdBy,
+        creationSource: command.creationSource,
+      },
+      events,
+      effects,
+    );
+  });
+
+  const dispatchRequestedReview = Effect.fn("orchestrationV2.dispatch.requestedReview")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.review" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+    const run = reviewableRun(projection);
+    if (run === null || run.id !== command.runId || run.rootNodeId === null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          projection.thread.workflow != null
+            ? "Verified workflows manage their own reviews."
+            : "Wait for the latest task and its agents to finish before requesting a review.",
+      });
+    }
+    if (Option.isNone(agentDefinitions)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The agent catalog is unavailable.",
+      });
+    }
+    const catalog = agentDefinitions.value;
+    const reviewers = yield* mapDispatchError(command)(
+      Effect.forEach(command.agents, (agent) => catalog.resolve(agent)),
+    );
+    const context = projection.messages
+      .filter(
+        (message) =>
+          message.role === "user" || (message.runId === run.id && message.role === "assistant"),
+      )
+      .slice(-12)
+      .map((message) => `${message.role}: ${message.text.slice(0, 4_000)}`)
+      .join("\n\n")
+      .slice(-24_000);
+    const parentNode = projection.nodes.find((node) => node.id === run.rootNodeId);
+    if (parentNode === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The completed task has no root node.",
+      });
+    }
+    // Starts and the review card commit together; invalid reviewers leave no partial round.
+    for (const reviewer of reviewers) {
+      const startCommandId = CommandId.make(
+        `${command.commandId}:review:${encodeURIComponent(reviewer.id)}`,
+      );
+      yield* launchThreadReview(
+        {
+          command,
+          parentThread: projection.thread,
+          parentRun: run,
+          parentNode,
+          reviewer,
+          childThreadId: idAllocator.derive.delegatedTaskThread({ commandId: startCommandId }),
+          reviewerNodeId: idAllocator.derive.delegatedTaskNode({ commandId: startCommandId }),
+          startCommandId,
+          messageId: idAllocator.derive.delegatedTaskMessage({ commandId: startCommandId }),
+          task: "Review the completed task below, including its committed and uncommitted changes.",
+          context: `Task context:\n${context}`,
+        },
+        events,
+        effects,
+      );
+    }
+    const now = yield* DateTime.now;
+    const pendingProjection = yield* getProjectionWithPendingEvents(command.threadId, events);
+    const revision =
+      projection.turnItems.filter(
+        (item) => item.type === "workflow_verification" && item.reviewOnly,
+      ).length + 1;
+    const reviews: WorkflowReviewResult[] = reviewers.map((reviewer) => ({
+      reviewerId: reviewer.id,
+      reviewerThreadId: idAllocator.derive.delegatedTaskThread({
+        commandId: CommandId.make(`${command.commandId}:review:${encodeURIComponent(reviewer.id)}`),
+      }),
+      revision,
+      status: "running",
+      review: null,
+      error: null,
+    }));
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(`review:${command.commandId}`),
+        threadId: command.threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerThreadId: run.providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: yield* nextTurnItemOrdinal(pendingProjection),
+        status: "running",
+        title: "Agent review",
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "workflow_verification",
+        reviewOnly: true,
+        profileId: "standalone-review",
+        profileName: "Agent review",
+        revision,
+        phase: "reviewing",
+        configuredChecks: [],
+        checks: [],
+        reviewerLabels: reviewers.map(({ id, name }) => ({ id, name })),
+        reviews,
+        terminalReason: null,
+      },
+    });
+  });
 
   const recordSubagentFollowup = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
@@ -19671,6 +20044,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
 
       const completionEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [
+        ...reviewItems,
         {
           type: "subagent.updated",
           threadId: parentThreadId,

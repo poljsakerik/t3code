@@ -176,6 +176,8 @@ const main = Effect.gen(function* () {
           }
           const next = new Map<string, RelayAgentActivityState>();
           for (const thread of threads.values()) {
+            // Direct agent conversations have no project, so nothing in a project to report.
+            if (thread.projectId === null) continue;
             const project = projects.get(thread.projectId);
             if (!project || thread.archivedAt) continue;
             const state = projectThreadAwarenessV2({

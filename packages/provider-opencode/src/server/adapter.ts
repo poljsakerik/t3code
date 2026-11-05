@@ -813,6 +813,24 @@ const OPENCODE_RESTRICTED_PERMISSIONS = [
 ] as const;
 
 /** OpenCode has no OS sandbox; permission rules must enforce non-interactive policies too. */
+function withWorkflowSkillIsolation(
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  rules: PermissionRuleset,
+): PermissionRuleset {
+  const allowlist = runtimePolicy.workflowSkillAllowlist;
+  return allowlist === undefined
+    ? rules
+    : [
+        ...rules,
+        { permission: "skill", pattern: "*", action: "deny" },
+        ...allowlist.map((skill) => ({
+          permission: "skill",
+          pattern: skill,
+          action: "allow" as const,
+        })),
+      ];
+}
+
 export function openCodePermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   disabledSkills: ReadonlyArray<string> = [],

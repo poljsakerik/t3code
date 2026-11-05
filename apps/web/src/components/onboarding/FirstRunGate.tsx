@@ -162,7 +162,10 @@ export function FirstRunGate({
       bootstrapProjectCreated: serverWelcome?.bootstrapProjectCreated,
       bootstrapThreadCreated: serverWelcome?.bootstrapThreadCreated,
       projects,
-      threads: soleThread === null ? [] : [soleThread],
+      threads:
+        soleThread === null || soleThread.projectId === null
+          ? []
+          : [{ ...soleThread, projectId: soleThread.projectId }],
     });
 
   const { decision: nextDecision, persistCompletion } = hostedStatic

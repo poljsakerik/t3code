@@ -174,7 +174,7 @@ export function ArchivedThreadsPanel() {
     const groups = new Map<
       string,
       {
-        readonly project: (typeof archivedProjects)[number];
+        readonly project: (typeof archivedProjects)[number] | null;
         readonly title: string;
         readonly threads: Array<(typeof threads)[number]>;
       }

@@ -189,7 +189,7 @@ export function HardwareKeyboardCommandProvider({
       }
 
       const thread = parseActiveThreadPath(pathname);
-      if (!thread || activeThread?.agent) return;
+      if (!thread) return;
       if (command === "files" && !/\/files(?:\/|$)/.test(pathname)) {
         navigation.navigate("ThreadFiles", thread);
       }

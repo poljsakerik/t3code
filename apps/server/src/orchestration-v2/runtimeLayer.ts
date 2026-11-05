@@ -91,6 +91,9 @@ const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(AgentSourceControlEnvironment.layer),
   Layer.provide(ProjectStore.layer),
 );
+const layerAgentDefinitionServiceProvided = AgentDefinitionService.layer.pipe(
+  Layer.provide(Layer.merge(ProjectStore.layer, ProcessRunner.layer)),
+);
 const layerWorkflowConfigServiceProvided = WorkflowConfigService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(ProjectStore.layer, T3ProjectFileLoader.layer, WorkspacePaths.layer),
@@ -260,6 +263,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       layerRunExecutionServiceProvided,
       ThreadForkService.layer,
       layerWorkflowConfigServiceProvided,
+      layerAgentDefinitionServiceProvided,
     ),
   ),
 );
@@ -300,6 +304,17 @@ export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe
 );
 const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
   Layer.provide(layerProjectService),
+);
+/** Starts direct agent conversations; production merges it, tests can add it to `layer`. */
+export const layerAgentConversationLauncher = AgentConversationLaunch.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      ProjectStore.layer,
+      layerCommandReceiptStoreProvided,
+      IdAllocator.layer,
+    ),
+  ),
 );
 const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
   Layer.provide(
@@ -475,6 +490,7 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
   layerWorkflowCoordinatorProvided,
+  layerAgentConversationLauncher,
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provideMerge(layerLeaves),

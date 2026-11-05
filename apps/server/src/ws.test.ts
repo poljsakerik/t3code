@@ -5051,3 +5051,23 @@ it.effect(
       }
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
+
+it("preserves verified workflow launch metadata", () => {
+  const input = buildThreadLaunchServiceInput({
+    commandId: CommandId.make("launch-workflow"),
+    projectId: ProjectId.make("project-1"),
+    title: "Fix downloads",
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
+    runtimeMode: "full-access",
+    interactionMode: "plan",
+    workflowProfileId: "default",
+    workspaceStrategy: { type: "root" },
+  });
+
+  assert.isFalse("agent" in input);
+  if ("agent" in input) return;
+  assert.equal(input.workflowProfileId, "default");
+  assert.equal(input.interactionMode, "plan");
+  assert.equal(input.createdBy, "user");
+  assert.equal(input.creationSource, "web");
+});

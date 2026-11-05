@@ -147,6 +147,28 @@ export const layerFromProjectStore: Layer.Layer<
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
+        // Agent conversations run detached in the agent's own directory, under its saved policy.
+        if (input.thread.agent !== undefined) {
+          return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            cwd: input.thread.agent.directory,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            agentInstructions: input.thread.agent.definition.instructions,
+            ...(input.thread.agent.definition.mcpConnections === undefined
+              ? {}
+              : { agentMcpConnections: input.thread.agent.definition.mcpConnections }),
+            detachedConversation: true,
+            approvalPolicy: "on-request",
+            workflowSkillAllowlist: [...input.thread.agent.definition.skills],
+          });
+        }
+        if (input.thread.projectId === null)
+          return yield* new RuntimePolicyResolveError({
+            projectId: null,
+            providerInstanceId: input.modelSelection.instanceId,
+            cause: "Thread has no owner.",
+          });
+        const projectId = input.thread.projectId;
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
         const supportedRuntimeModes =
@@ -155,7 +177,7 @@ export const layerFromProjectStore: Layer.Layer<
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
         const cwd =
           input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
+          (yield* projects.get(projectId).pipe(
             Effect.mapError(
               (cause) =>
                 new RuntimePolicyResolveError({

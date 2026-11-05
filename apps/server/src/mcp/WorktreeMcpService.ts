@@ -180,7 +180,8 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const project = yield* loadProject(scope, projection.thread.projectId);
+    const threadProjectId = yield* requireProjectId(projection.thread);
+    const project = yield* loadProject(scope, threadProjectId);
     const projectCwd = project.workspaceRoot;
     // The agent asks, so its thread's modes decide what of the project's own code runs for it:
     // as they are when each piece is about to run, since the fetch in between can take a while.
@@ -475,7 +476,7 @@ const make = Effect.gen(function* () {
           setupScript = yield* setupScriptRunner
             .runForThread({
               threadId: scope.thread.threadId,
-              projectId: projection.thread.projectId,
+              projectId: threadProjectId,
               projectCwd,
               worktreePath,
               canWriteCommand: projectCommandsNow.pipe(
@@ -556,7 +557,7 @@ const make = Effect.gen(function* () {
       yield* requireCapability(callerScope);
       const scope = yield* requireThreadScope(callerScope);
       const projection = yield* loadThread(scope);
-      const project = yield* loadProject(scope, projection.thread.projectId);
+      const project = yield* loadProject(scope, yield* requireProjectId(projection.thread));
 
       const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
       const { worktreePath, branch: recordedBranch } = projection.thread;

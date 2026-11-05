@@ -1,3 +1,4 @@
+import { requireProjectId } from "../project/requireProjectId.ts";
 import {
   CommandId,
   MessageId,
@@ -374,7 +375,7 @@ const make = Effect.gen(function* () {
       const projectId = yield* resolveRemoteProject(
         scope,
         target.environmentId,
-        parent.thread.projectId,
+        yield* requireProjectId(parent.thread),
         target.projectId,
       );
       // One key for the launch there and the record here, so a retry finds both.

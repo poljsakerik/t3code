@@ -2595,6 +2595,34 @@ const runlessWorkActivityStatus = (
 ): NonNullable<OrchestrationV2ThreadShell["activityRunStatus"]> | null =>
   status === "pending" ? "starting" : status === "running" || status === "waiting" ? status : null;
 
+/**
+ * Thread lists read workflow status from the shell. A manual review runs after
+ * its task settles and has no workflow, so it is surfaced as a reviewing one.
+ */
+function shellWorkflowSummary(
+  workflow: OrchestrationV2ThreadProjection["thread"]["workflow"],
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+): OrchestrationV2ThreadShell["workflow"] {
+  const summary = summarizeThreadWorkflow(workflow);
+  if (summary !== null) return summary;
+  const review = turnItems.findLast(
+    (item) =>
+      item.type === "workflow_verification" &&
+      item.reviewOnly === true &&
+      item.phase === "reviewing" &&
+      item.status === "running",
+  );
+  if (review?.type !== "workflow_verification") return null;
+  return {
+    profileId: review.profileId,
+    status: "reviewing",
+    revision: review.revision,
+    blockingFindingCount: 0,
+    terminalReason: null,
+    updatedAt: DateTime.formatIso(review.updatedAt),
+  };
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2682,7 +2710,9 @@ export function threadShellFromProjection(
       pendingRuntimeRequest = waitingCard;
     }
   }
-  const latestUserMessage = userMessages[0] ?? null;
+  // Workflow instructions are server-authored user-role messages, not human activity.
+  const latestUserMessage =
+    userMessages.find((message) => message.creationSource !== "server") ?? null;
   const pendingBackgroundTasks = derivePendingBackgroundWork({
     latestRun,
     providerThreads: projection.providerThreads,
@@ -14000,6 +14030,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
                   AND NOT ${isIdleCompactionMessage("message")}
+                  -- Workflow instructions are server-authored, not activity in the thread.
+                  AND json_extract(message.payload_json, '$.creationSource') <> 'server'
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_message_at,

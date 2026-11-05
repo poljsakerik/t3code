@@ -373,6 +373,12 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
       "The thread was not found.",
     );
   }
+  if (shell.projectId === null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Project tools are unavailable in agent conversations.",
+    });
+  }
   const projection = yield* context.threads
     .getProjectThreadRecords({ projectId: shell.projectId, threadId: targetId }, fields, {
       turnItemTypes: ["user_input_request"],

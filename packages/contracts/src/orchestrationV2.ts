@@ -1,7 +1,9 @@
 import {
   AgentConversation,
   AgentConversationOwner,
+  AgentDefinitionGetInput,
   AgentMcpConnections,
+  agentDefinitionKey,
 } from "./agentDefinitions.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
@@ -2847,6 +2849,28 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;
 
+/** A review belongs to the latest completed task and must not race its agents. */
+export function reviewableRun(projection: {
+  readonly thread: Pick<
+    OrchestrationV2ThreadProjection["thread"],
+    "archivedAt" | "deletedAt" | "workflow"
+  >;
+  readonly runs: OrchestrationV2ThreadProjection["runs"];
+  readonly subagents: OrchestrationV2ThreadProjection["subagents"];
+}): OrchestrationV2Run | null {
+  const run = projection.runs.at(-1);
+  if (
+    run?.status !== "completed" ||
+    run.rootNodeId === null ||
+    projection.thread.archivedAt !== null ||
+    projection.thread.deletedAt !== null ||
+    projection.thread.workflow != null ||
+    projection.subagents.some((task) => ["pending", "running", "waiting"].includes(task.status))
+  )
+    return null;
+  return run;
+}
+
 export const OrchestrationV2ThreadTranscript = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -4768,7 +4792,7 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
 );
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
 
-export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
+const ProjectThreadLaunchInput = Schema.Struct({
   commandId: CommandId,
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   threadId: Schema.optional(ThreadId),

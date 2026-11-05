@@ -1,3 +1,4 @@
+import { requireProjectId } from "../project/requireProjectId.ts";
 import {
   CheckpointId,
   CheckpointScopeId,

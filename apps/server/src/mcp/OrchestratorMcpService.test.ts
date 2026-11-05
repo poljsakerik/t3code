@@ -5237,7 +5237,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       });
       assert.equal(listed.projectId, null);
       assert.deepStrictEqual(
-        listed.threads.map((thread) => [thread.threadId, thread.projectId]),
+        listed.threads.map((thread): [string, string | null] => [
+          thread.threadId,
+          thread.projectId,
+        ]),
         [
           [ThreadId.make("thread:a-snoozed"), ProjectId.make("project:a")],
           [ThreadId.make("thread:b-snoozed"), ProjectId.make("project:b")],

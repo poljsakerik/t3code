@@ -4,6 +4,10 @@ import { type MessageResolver } from "../i18n/messages";
 import { promptLinkRepositoryOf } from "@t3tools/client-runtime/prompt-links";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import {
+  useAgentConversationNavigation,
+  requestNewAgentConversation,
+} from "../agentConversationNavigation";
 
 import {
   scopedThreadKey,
@@ -133,6 +137,7 @@ import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
+import { ProjectFavicon } from "./ProjectFavicon";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
@@ -165,6 +170,7 @@ import {
   useThreadHasSubagents,
   waitForProject,
 } from "../state/entities";
+import { openRequestReviewDialog } from "./RequestReviewDialog";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import {
@@ -532,6 +538,9 @@ function OpenCommandPaletteDialog(props: {
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
+  const reviewProjection = useQuietThreadProjection(
+    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+  )?.projection;
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const issuesPanelEnvironmentId =
@@ -1538,6 +1547,7 @@ function OpenCommandPaletteDialog(props: {
     if (defaultOption) startNewProject(defaultOption.environmentId, null);
   };
 
+  const conversationMode = useAgentConversationNavigation((state) => state.mode);
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
   if (conversationMode === "agents")
     actionItems.push({
@@ -1652,7 +1662,7 @@ function OpenCommandPaletteDialog(props: {
             title: project.displayName,
             description: project.workspaceRoot,
             searchTerms: [project.title, project.workspaceRoot],
-            icon: projectFaviconIcon(project),
+            icon: <ProjectFavicon project={project} className={ITEM_ICON_CLASS} />,
             run: async () => {
               await handleNewThread(scopeProjectRef(project.environmentId, project.id), {
                 workflowProfileId: profile.id,
@@ -1716,6 +1726,19 @@ function OpenCommandPaletteDialog(props: {
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: NEW_THREAD_IN_GROUP, label: gt`Projects`, items: projectThreadItems }],
+    });
+  }
+
+  if (activeThread && reviewProjection && reviewableRun(reviewProjection)) {
+    actionItems.push({
+      kind: "action",
+      value: "action:request-review",
+      searchTerms: ["review", "agents", "parallel", "verify"],
+      title: "Request review",
+      icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openRequestReviewDialog(scopeThreadRef(activeThread.environmentId, activeThread.id));
+      },
     });
   }
 

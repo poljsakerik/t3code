@@ -2,6 +2,7 @@
 // Consuming tools keep values out of transcripts, projections, clients and model context.
 // A `file` request instead moves its value to an owner-only file for the agent's own shell.
 // A secret the user pasted in chat goes straight to such a file, with no card.
+import { requireProjectId } from "../project/requireProjectId.ts";
 import {
   CommandId,
   SecretRef,

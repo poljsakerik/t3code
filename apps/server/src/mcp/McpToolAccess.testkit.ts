@@ -83,10 +83,12 @@ export const idleThreadProjection = (
     itemCount: _itemCount,
     visibleItemCount: _visibleItemCount,
     lastVisitedAt,
+    agent: _agent,
+    workflow: _workflow,
     ...thread
   } = shell;
   return {
-    thread: { ...thread, lastVisitedAt: lastVisitedAt ?? null },
+    thread: { ...thread, projectId: thread.projectId!, lastVisitedAt: lastVisitedAt ?? null },
     runs: [],
     attempts: [],
     nodes: [],

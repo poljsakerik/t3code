@@ -136,7 +136,6 @@ describe("V2 session presentation", () => {
     expect(entries[1]?.id).toBe(completion.messageId);
   });
 
-
   it("treats a completed proposed plan as actionable only for a planned workflow", () => {
     const completedPlan = {
       id: PlanId.make("plan-completed"),

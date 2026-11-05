@@ -3477,7 +3477,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (!thread) return;
         const threadWorkspacePath =
           thread.worktreePath ??
-          projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
+          (thread.projectId === null
+            ? undefined
+            : projectByKey.get(`${thread.environmentId}:${thread.projectId}`)
+          )?.workspaceRoot ??
           null;
         const configLoaded = serverConfigs.has(thread.environmentId);
         const isRegeneratingTitle = thread.titleRegeneration != null;

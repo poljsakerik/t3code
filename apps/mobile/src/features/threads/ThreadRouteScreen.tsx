@@ -1,3 +1,4 @@
+import { rememberConversation, selectConversationMode } from "../agents/AgentConversations";
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";

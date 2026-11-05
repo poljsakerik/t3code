@@ -115,7 +115,7 @@ export function createOrchestrationV2TurnItemVisibility(input: {
     if (roots === undefined) supersededRoots.set(attempt.runId, (roots = new Set()));
     roots.add(attempt.rootNodeId);
   }
-  if (statuses.size === 0 && supersededRoots.size === 0) return () => true;
+  if (statuses.size === 0 && supersededRoots.size === 0) return (item) => !isWorkflowInternal(item);
   const interruptRuns = new Set<TimelineTurnItem["runId"]>();
   if (supersededRoots.size > 0) {
     for (const item of input.items) {
@@ -125,9 +125,7 @@ export function createOrchestrationV2TurnItemVisibility(input: {
     }
   }
   return (item) => {
-    if (item.type === "workflow_instruction" || item.type === "workflow_candidate_message") {
-      return false;
-    }
+    if (isWorkflowInternal(item)) return false;
     const status = item.runId === null ? undefined : statuses.get(item.runId);
     if (status === "rolled_back") return false;
     if (

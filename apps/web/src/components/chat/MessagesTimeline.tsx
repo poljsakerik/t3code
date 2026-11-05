@@ -1554,6 +1554,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     activeThreadEnvironmentId,
     onRevertToTurnCount,
     onRunShellCommand,
+    onImplementReviewFindings,
     findActive,
     onImageExpand,
     onFileOpen,

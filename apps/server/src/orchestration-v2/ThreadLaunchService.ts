@@ -117,7 +117,7 @@ export interface ThreadLaunchInitialMessage {
   readonly outputSchema?: Readonly<Record<string, Schema.Json>> | undefined;
 }
 
-export interface ProjectThreadLaunchInput {
+export interface ThreadLaunchInput {
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
@@ -155,6 +155,17 @@ export interface ProjectThreadLaunchInput {
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
+
+/** An agent conversation launch; the agent's saved definition supplies everything else. */
+export type AgentThreadLaunchInput = Omit<
+  typeof import("@t3tools/contracts").AgentConversationLaunchInput.Type,
+  "creationSource"
+> & {
+  readonly createdBy: OrchestrationV2Actor;
+  readonly creationSource: OrchestrationV2CreationSource;
+};
+
+export type AnyThreadLaunchInput = ThreadLaunchInput | AgentThreadLaunchInput;
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
@@ -371,7 +382,6 @@ function failureDetail(error: unknown): string {
 
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
-  const agentLauncher = yield* Effect.serviceOption(AgentConversationLauncher);
   const setupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const cloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
   const terminals = yield* TerminalManager.TerminalManager;
@@ -496,7 +506,7 @@ const make = Effect.gen(function* () {
     CommandId.make(`${commandId}:initial-message`);
 
   const validateReusableThread = Effect.fn("ThreadLaunchService.validateReusableThread")(function* (
-    input: ProjectThreadLaunchInput,
+    input: ThreadLaunchInput,
     threadId: ThreadId,
   ) {
     const projection = yield* threads
@@ -2058,7 +2068,7 @@ const make = Effect.gen(function* () {
     return yield* schedulePreparation(
       {
         commandId: input.commandId,
-        projectId: thread.projectId,
+        projectId: yield* requireProjectId(thread),
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),

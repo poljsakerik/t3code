@@ -1715,7 +1715,12 @@ export function presentThreadShellFromProjection(
   // Direct links can hydrate detail before the thread enters the shell index.
   return {
     ...presentThreadShell(environmentId, {
-      ...projection.thread,
+      // Shells carry the agent's owner and a workflow summary, not the full records.
+      ...(({ agent, workflow, ...thread }) => ({
+        ...thread,
+        ...(agent === undefined ? {} : { agent: agent.owner }),
+        workflow: summarizeThreadWorkflow(workflow),
+      }))(projection.thread),
       lastVisitedAt,
       latestRunId: latestRun?.runId ?? null,
       activeRunId: runtime?.activeRunId ?? null,

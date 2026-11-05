@@ -234,7 +234,7 @@ export function DesktopWebLinkCoordinator() {
     const activeThreadRef = routeTarget?.kind === "server" ? routeTarget.threadRef : undefined;
     const activeThread = activeThreadRef ? readThreadShell(activeThreadRef) : null;
     const activeProject =
-      activeThread && activeThreadRef
+      activeThread && activeThread.projectId !== null && activeThreadRef
         ? readProject(scopeProjectRef(activeThreadRef.environmentId, activeThread.projectId))
         : null;
     const commitThreadRef =

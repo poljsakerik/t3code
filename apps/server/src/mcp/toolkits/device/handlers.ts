@@ -1,5 +1,6 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  DeviceBusyError,
   type DeviceError,
   type DeviceHostId,
   type DeviceHostSummary,
@@ -288,6 +289,16 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
 });
 
 const toolError = (error: DeviceError | DeviceToolUnavailableError) => error;
+
+/** Names the holding thread by its title, so the agent can tell the user who has the device. */
+const withHolderTitle = Effect.fn("withHolderTitle")(function* (error: DeviceBusyError) {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const shell = yield* threads
+    .getThreadShell(error.heldByThreadId)
+    .pipe(Effect.orElseSucceed(() => null));
+  const title = shell?.title?.trim();
+  return yield* title ? new DeviceBusyError({ ...error, heldByThreadTitle: title }) : error;
+});
 
 const handlers = {
   device_list: McpToolAccess.readsAsCaller((input) =>

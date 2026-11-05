@@ -494,7 +494,16 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     { readonly threadId: ThreadId; readonly since: string }
   >();
   let nextWaiterId = 0;
-  const exclusiveKey = (hostId: DeviceHostId, deviceId: DeviceId) => `${hostId}\u0000${deviceId}`;
+  /**
+   * What one claim covers. An Android emulator's id is its AVD name until it boots and its serial
+   * after, so emulators are keyed by AVD name, which the hub reports as the booted device's name.
+   */
+  const exclusiveKey = (state: DeviceServiceState, hostId: DeviceHostId, deviceId: DeviceId) => {
+    const emulator = findEmulator(state, hostId, deviceId);
+    return emulator
+      ? `${hostId}\u0000avd\u0000${emulator.name}`
+      : `${hostId}\u0000id\u0000${deviceId}`;
+  };
 
   // Uninterruptible so a committed retirement always prunes, even if its caller is cancelled.
   const publish = (update: (state: DeviceServiceState) => DeviceServiceState) =>
@@ -1113,7 +1122,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     yield* ensurePlatform(host, input.platform);
     const ready = yield* readiness(host.id);
     let state = yield* refresh(ready);
-    let device = findDevice(state, host.id, input.deviceId);
+    // An AVD name from before the emulator booted still names it once it runs under a serial.
+    let device =
+      findDevice(state, host.id, input.deviceId) ?? findEmulator(state, host.id, input.deviceId);
     if (!device) {
       return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: input.deviceId });
     }

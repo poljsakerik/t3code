@@ -86,6 +86,7 @@ const reusableProfile = (reviewers = ["reviewer"]) =>
     version: 1,
     id: "reusable",
     name: "Reusable",
+    // Profiles written before planning was dropped still name a planner, which is ignored.
     planner: "planner",
     implementer: "implementer",
     reviewers,
@@ -101,7 +102,6 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
       const config = yield* ServerConfig;
       const workflows = yield* WorkflowConfigService;
       const globalRoot = yield* fs.realPath(globalHome);
-      yield* writeAgent(globalHome, "planner", "Shared planning.", "anthropic/claude-sonnet-4-6");
       yield* writeAgent(globalHome, "reviewer", "Shared review.");
       yield* writeYaml(
         `${globalHome}/.t3/agents/reviewer/skills/checklist/SKILL.md`,
@@ -121,8 +121,6 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
           profileId: "reusable",
         });
         assert.equal(resolvedRoot, workspaceRoot);
-        assert.equal(profile.planner.instructions, "Shared planning.");
-        assert.equal(profile.planner.modelSelection?.instanceId, "claudeAgent");
         assert.equal(profile.implementer.instructions, `${source} implementation.`);
         assert.include(profile.reviewers[0]!.instructions, "Global checklist.");
         assert.include(
@@ -140,7 +138,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const workflows = yield* WorkflowConfigService;
         const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workspace-" });
-        for (const name of ["planner", "implementer", "reviewer"]) {
+        for (const name of ["implementer", "reviewer"]) {
           yield* writeAgent(workspaceRoot, name, "Local instructions.");
         }
         yield* writeAgent(globalHome, "reviewer", "Global instructions.");
@@ -165,9 +163,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const workflows = yield* WorkflowConfigService;
         const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workspace-" });
-        for (const name of ["planner", "implementer"]) {
-          yield* writeAgent(workspaceRoot, name, "Local instructions.");
-        }
+        yield* writeAgent(workspaceRoot, "implementer", "Local instructions.");
         const root = scope === "project" ? workspaceRoot : globalHome;
         yield* writeAgent(root, "reviewer", "Review.");
         yield* writeAgent(root, "reviewer/subagents/reviewer", "Nested review.");
@@ -196,7 +192,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
       const workflows = yield* WorkflowConfigService;
       const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workspace-" });
       yield* fs.symlink(globalHome, `${workspaceRoot}/home`);
-      for (const name of ["planner", "implementer", "reviewer"]) {
+      for (const name of ["implementer", "reviewer"]) {
         yield* writeAgent(globalHome, name, "Shared instructions.");
       }
       yield* writeYaml(
@@ -223,7 +219,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
           profileId: "reusable",
         })
         .pipe(Effect.flip);
-      assert.include(error.detail, "planner was not found in the project or global");
+      assert.include(error.detail, "implementer was not found in the project or global");
     }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 
@@ -235,7 +231,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
         const config = yield* ServerConfig;
         const workflows = yield* WorkflowConfigService;
         const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workspace-" });
-        for (const name of ["planner", "implementer", "reviewer"]) {
+        for (const name of ["implementer", "reviewer"]) {
           yield* writeAgent(workspaceRoot, name, `${name} instructions.`);
           yield* writeYaml(
             `${workspaceRoot}/.t3/agents/${name}/skills/specialty/SKILL.md`,
@@ -244,18 +240,16 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
         }
         yield* writeYaml(
           `${config.stateDir}/workflows/profiles/attached.yaml`,
-          "version: 1\nid: attached\nname: Attached\nplanner: planner\nimplementer: implementer\nreviewers: [reviewer]\nchecks:\n  - id: test\n    name: Test\n    run: test-command\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
+          "version: 1\nid: attached\nname: Attached\nimplementer: implementer\nreviewers: [reviewer]\nchecks:\n  - id: test\n    name: Test\n    run: test-command\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
         );
         const { profile } = yield* workflows.resolveProfile({
           projectId: ProjectId.make(workspaceRoot),
           profileId: "attached",
         });
-        for (const agent of [profile.planner, profile.implementer, ...profile.reviewers]) {
+        for (const agent of [profile.implementer, ...profile.reviewers]) {
           assert.include(agent.instructions, `${agent.name} skill content.`);
           assert.deepEqual(agent.skills, []);
-          for (const other of ["planner", "implementer", "reviewer"].filter(
-            (name) => name !== agent.name,
-          ))
+          for (const other of ["implementer", "reviewer"].filter((name) => name !== agent.name))
             assert.notInclude(agent.instructions, `${other} skill content.`);
         }
       }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
@@ -272,8 +266,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
 
       yield* Effect.all(
         [
-          writeAgent(workspaceRoot, "planner", "Clarify the request."),
-          writeAgent(workspaceRoot, "implementer", "Implement the plan."),
+          writeAgent(workspaceRoot, "implementer", "Implement the request."),
           writeAgent(
             workspaceRoot,
             "reviewer",
@@ -286,7 +279,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
           ),
           writeYaml(
             path.join(globalRoot, "profiles", "default.yaml"),
-            "version: 1\nid: default\nname: Default\nplanner: planner\nimplementer: implementer\nreviewers: [reviewer]\nchecks:\n  - id: test\n    name: Tests\n    run: vp test run focused.test.ts\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
+            "version: 1\nid: default\nname: Default\nimplementer: implementer\nreviewers: [reviewer]\nchecks:\n  - id: test\n    name: Tests\n    run: vp test run focused.test.ts\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
           ),
         ],
         { concurrency: "unbounded", discard: true },
@@ -298,13 +291,12 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
       });
 
       assert.equal(resolved.workspaceRoot, workspaceRoot);
-      assert.equal(resolved.profile.planner.instructions, "Clarify the request.");
-      assert.deepEqual(resolved.profile.planner.modelSelection, {
+      assert.deepEqual(resolved.profile.implementer.modelSelection, {
         instanceId: ProviderInstanceId.make("codex"),
         model: "gpt-5.4",
       });
       assert.equal(resolved.profile.reviewers[0]?.id, ".t3/agents/reviewer");
-      assert.equal(resolved.profile.implementer.instructions, "Implement the plan.");
+      assert.equal(resolved.profile.implementer.instructions, "Implement the request.");
       assert.equal(resolved.profile.reviewers[0]?.name, "reviewer");
       assert.deepEqual(resolved.profile.reviewers[0]?.skills, ["code-review"]);
       assert.deepEqual(resolved.profile.reviewers[0]?.modelSelection, {
@@ -327,7 +319,6 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
 
       yield* Effect.all(
         [
-          writeAgent(workspaceRoot, "planner", "Plan."),
           writeAgent(workspaceRoot, "implementer", "Implement."),
           writeAgent(workspaceRoot, "reviewer", "Review."),
           writeYaml(
@@ -336,7 +327,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
           ),
           writeYaml(
             path.join(root, "profiles", "invalid-selection.yaml"),
-            "version: 1\nid: invalid-selection\nname: Invalid selection\nplanner: planner\nimplementer: implementer\nreviewers: [reviewer]\nchecks:\n  - id: test\n    name: Tests\n    run: test-command\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
+            "version: 1\nid: invalid-selection\nname: Invalid selection\nimplementer: implementer\nreviewers: [reviewer]\nchecks:\n  - id: test\n    name: Tests\n    run: test-command\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
           ),
         ],
         { discard: true },
@@ -365,16 +356,22 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
 
       yield* Effect.all(
         [
-          writeAgent(workspaceRoot, "planner", "Plan."),
           writeAgent(workspaceRoot, "implementer", "Implement."),
           writeAgent(workspaceRoot, "reviewer", "Review."),
           writeYaml(
-            path.join(workspaceRoot, ".t3", "agents", "planner", "skills", "product-planning.md"),
+            path.join(
+              workspaceRoot,
+              ".t3",
+              "agents",
+              "implementer",
+              "skills",
+              "product-planning.md",
+            ),
             "Plan products.",
           ),
           writeYaml(
             path.join(root, "profiles", "invalid-skills.yaml"),
-            "version: 1\nid: invalid-skills\nname: Invalid skills\nplanner: planner\nimplementer: implementer\nreviewers: [reviewer]\nchecks:\n  - id: test\n    name: Tests\n    run: test-command\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
+            "version: 1\nid: invalid-skills\nname: Invalid skills\nimplementer: implementer\nreviewers: [reviewer]\nchecks:\n  - id: test\n    name: Tests\n    run: test-command\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
           ),
         ],
         { discard: true },
@@ -402,13 +399,13 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
       const root = path.join((yield* ServerConfig).stateDir, "workflows");
 
       yield* Effect.forEach(
-        ["planner", "implementer", "reviewer"],
+        ["implementer", "reviewer"],
         (name) => writeAgent(workspaceRoot, name, "Do the job."),
         { discard: true },
       );
       yield* writeYaml(
         path.join(root, "profiles", "duplicate.yaml"),
-        "version: 1\nid: duplicate\nname: Duplicate\nplanner: planner\nimplementer: implementer\nreviewers: [reviewer, .t3/agents/reviewer]\nchecks:\n  - id: test\n    name: Tests\n    run: test-command\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
+        "version: 1\nid: duplicate\nname: Duplicate\nimplementer: implementer\nreviewers: [reviewer, .t3/agents/reviewer]\nchecks:\n  - id: test\n    name: Tests\n    run: test-command\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
       );
 
       const result = yield* Effect.result(
@@ -448,7 +445,6 @@ it.layer(Layer.fresh(testLayer))("workflow profile discovery", (it) => {
           version: 1,
           id,
           name,
-          planner: "planner",
           implementer: "implementer",
           reviewers: ["reviewer"],
           checks: [{ id: "test", name: "Tests", run: "test-command" }],
@@ -480,7 +476,7 @@ it.layer(Layer.fresh(testLayer))("workflow profile discovery", (it) => {
         { id: "quick", name: "Quick", scope: "global" },
       ]);
 
-      for (const role of ["planner", "implementer", "reviewer"]) {
+      for (const role of ["implementer", "reviewer"]) {
         yield* writeAgent(workspaceRoot, role, "Do the job.");
       }
       const resolved = yield* workflows.resolveProfile({ ...input, profileId: "shared" });

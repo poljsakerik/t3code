@@ -84,7 +84,7 @@ interface NewThreadWorkspaceOptions {
 function pickExplicitWorkspaceOptions(options: NewThreadWorkspaceOptions | undefined) {
   return {
     ...(options?.workflowProfileId !== undefined
-      ? { workflowProfileId: options.workflowProfileId, interactionMode: "plan" as const }
+      ? { workflowProfileId: options.workflowProfileId }
       : {}),
     ...(options?.branch !== undefined ? { branch: options.branch } : {}),
     ...(options?.worktreePath !== undefined ? { worktreePath: options.worktreePath } : {}),
@@ -179,12 +179,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       : null;
     const carryModelSelection = composerModelSelection ?? carrySourceShell?.modelSelection ?? null;
     const carryInteractionMode =
-      options?.workflowProfileId !== undefined
-        ? "plan"
-        : (carrySourceComposer?.interactionMode ??
-          carrySourceShell?.interactionMode ??
-          carrySourceDraft?.interactionMode ??
-          null);
+      carrySourceComposer?.interactionMode ??
+      carrySourceShell?.interactionMode ??
+      carrySourceDraft?.interactionMode ??
+      null;
     const project = projects.find(
       (candidate) =>
         candidate.id === projectRef.projectId &&

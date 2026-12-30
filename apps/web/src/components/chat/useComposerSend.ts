@@ -1627,12 +1627,7 @@ export function useComposerSend(input: ComposerSendInput) {
     writeToEditor("");
 
     const title = deriveComposerSendTitle(sendSnapshot, m);
-    const interactionMode =
-      draftThread?.workflowProfileId !== undefined
-        ? "plan"
-        : activeThread.workflow
-          ? activeThread.interactionMode
-          : DEFAULT_INTERACTION_MODE;
+    const interactionMode = DEFAULT_INTERACTION_MODE;
     const threadCreateModelSelection = createModelSelection(
       ctxSelectedModelSelection.instanceId,
       ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,

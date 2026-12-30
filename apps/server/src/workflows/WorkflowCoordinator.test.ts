@@ -10,7 +10,7 @@ import type {
   WorkflowReviewResult,
 } from "@t3tools/contracts/verifiedWorkflow";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { PlanId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WorkflowReview } from "@t3tools/contracts/verifiedWorkflow";
 
 import * as Effect from "effect/Effect";
@@ -50,7 +50,6 @@ const workflow: ThreadWorkflowState = {
     version: 1,
     id: "default",
     name: "Default",
-    planner: agent("planner"),
     implementer: agent("implementer"),
     reviewers: [agent("correctness"), agent("maintainability")],
     checks: [{ id: "test", name: "Tests", run: "vp test", timeoutMs: 60_000 }],
@@ -61,7 +60,6 @@ const workflow: ThreadWorkflowState = {
   revisionCycles: 0,
   consecutiveFailureCount: 0,
   lastFailureFingerprint: null,
-  approvedPlanId: PlanId.make("plan-1"),
   candidateRunId: RunId.make("run-1"),
   workspaceDigest: "digest",
   checks: [],
@@ -168,16 +166,7 @@ describe.each(
             Effect.gen(function* () {
               const projection =
                 id === parentId
-                  ? {
-                      thread: { id, workflow: current },
-                      plans: [
-                        {
-                          id: current.approvedPlanId,
-                          kind: "proposed_plan",
-                          markdown: "Approved plan",
-                        },
-                      ],
-                    }
+                  ? { thread: { id, workflow: current } }
                   : {
                       thread: {
                         id,
@@ -318,9 +307,6 @@ it.effect("marks workflow launch failures as needs-human without launching a rep
         Effect.succeed({
           thread: { id: threadId, workflow },
           runs: [{ id: workflow.candidateRunId, status: "completed" }],
-          plans: [
-            { id: workflow.approvedPlanId, kind: "proposed_plan", markdown: "Approved plan" },
-          ],
         } as unknown as OrchestrationV2ThreadProjection),
       dispatch: (command) => {
         if (command.type === "workflow.update" && command.workflow.status === "reviewing") {
@@ -356,60 +342,5 @@ it.effect("marks workflow launch failures as needs-human without launching a rep
     assert.equal(result.workflow.status, "needs_human");
     assert.include(result.workflow.terminalReason ?? "", "Could not start reviewers");
     assert.isEmpty(result.workflow.reviews);
-  }),
-);
-
-it.effect("keeps a refined plan in planning until the refinement run settles", () =>
-  Effect.gen(function* () {
-    const threadId = ThreadId.make("workflow-refine");
-    const planning: ThreadWorkflowState = { ...workflow, status: "planning", approvedPlanId: null };
-    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-    const reads = yield* Queue.unbounded<number>();
-    const updates = yield* Queue.unbounded<{
-      readonly status: ThreadWorkflowState["status"] | null;
-      readonly readCount: number;
-    }>();
-    let refinementStatus = "running";
-    let readCount = 0;
-    const threads: WorkflowThreads = {
-      getThreadProjection: () =>
-        Effect.gen(function* () {
-          const projection = {
-            thread: { id: threadId, workflow: planning },
-            runs: [
-              { id: RunId.make("run-plan"), status: "completed" },
-              { id: RunId.make("run-refine"), status: refinementStatus },
-            ],
-            plans: [
-              {
-                id: PlanId.make("plan-1"),
-                runId: RunId.make("run-plan"),
-                kind: "proposed_plan",
-                status: "active",
-                markdown: "First plan",
-              },
-            ],
-          };
-          readCount += 1;
-          yield* Queue.offer(reads, readCount);
-          return projection as unknown as OrchestrationV2ThreadProjection;
-        }),
-      dispatch: (command) =>
-        Queue.offer(updates, {
-          status: command.type === "workflow.update" ? command.workflow.status : null,
-          readCount,
-        }).pipe(Effect.as({ sequence: 1, storedEvents: [] })),
-      streamDomainEvents: Stream.fromQueue(events),
-    };
-    const processes: ProcessRunner["Service"] = { run: () => Effect.die("No checks expected") };
-    yield* start(threads, processes, [threadId]);
-    // The startup pass sees the earlier run's plan while the refinement runs.
-    yield* Queue.take(reads);
-    refinementStatus = "completed";
-    yield* Queue.offer(events, {
-      type: "plan.updated",
-      threadId,
-    } as OrchestrationV2DomainEvent);
-    assert.deepEqual(yield* Queue.take(updates), { status: "planned", readCount: 2 });
   }),
 );

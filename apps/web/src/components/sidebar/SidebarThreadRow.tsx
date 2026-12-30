@@ -841,8 +841,8 @@ export function resolveSidebarThreadStatus(
           unread: isUnread,
         });
   const workflowStatus = thread.workflow?.status;
-  // A request blocked on the user outranks the workflow phase: "Planning"
-  // would hide that the planner is waiting on an answer.
+  // A request blocked on the user outranks the workflow phase: "Implementing"
+  // would hide that the implementer is waiting on an answer.
   const isBlockedOnUser =
     status === "approval" ||
     status === "input" ||
@@ -854,8 +854,6 @@ export function resolveSidebarThreadStatus(
       ? {
           label: {
             draft: gt`Draft`,
-            planning: gt`Planning`,
-            planned: gt`Planned`,
             implementing: gt`Implementing`,
             checking: gt`Checking`,
             reviewing: gt`Reviewing`,
@@ -866,7 +864,7 @@ export function resolveSidebarThreadStatus(
           icon:
             workflowStatus === "done"
               ? ("done" as const)
-              : workflowStatus === "needs_human" || workflowStatus === "planned"
+              : workflowStatus === "needs_human"
                 ? ("input" as const)
                 : status === "preparing" || status === "working"
                   ? ("working" as const)

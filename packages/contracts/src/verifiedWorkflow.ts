@@ -1,12 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import { ModelSelection } from "./modelSelection.ts";
 import { AgentSkillName, ResolvedAgentDefinition } from "./agentDefinitions.ts";
 
 import {
   IsoDateTime,
   NonNegativeInt,
-  PlanId,
   PositiveInt,
   ProjectId,
   RunId,
@@ -14,17 +14,27 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 
-export const WorkflowStatus = Schema.Literals([
+const WORKFLOW_STATUSES = [
   "draft",
-  "planning",
-  "planned",
   "implementing",
   "checking",
   "reviewing",
   "revising",
   "done",
   "needs_human",
-]);
+] as const;
+
+// Workflows once planned before implementing. Saved threads still in those
+// stages have no implementation yet, so they read back as drafts.
+export const WorkflowStatus = Schema.Literals([...WORKFLOW_STATUSES, "planning", "planned"]).pipe(
+  Schema.decodeTo(
+    Schema.Literals(WORKFLOW_STATUSES),
+    SchemaTransformation.transform({
+      decode: (status) => (status === "planning" || status === "planned" ? "draft" : status),
+      encode: (status) => status,
+    }),
+  ),
+);
 export type WorkflowStatus = typeof WorkflowStatus.Type;
 
 // Keep the workflow wire shape compatible with existing persisted snapshots.
@@ -55,7 +65,6 @@ export const WorkflowProfileDefinition = Schema.Struct({
   version: Schema.Literal(1),
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
-  planner: TrimmedNonEmptyString,
   implementer: TrimmedNonEmptyString,
   reviewers: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1)),
   checks: Schema.Array(WorkflowCheckDefinition).check(Schema.isMinLength(1)),
@@ -91,7 +100,6 @@ export const ResolvedWorkflowProfile = Schema.Struct({
   version: Schema.Literal(1),
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
-  planner: ResolvedWorkflowAgent,
   implementer: ResolvedWorkflowAgent,
   reviewers: Schema.Array(ResolvedWorkflowAgent).check(Schema.isMinLength(1)),
   checks: Schema.Array(WorkflowCheckDefinition).check(Schema.isMinLength(1)),
@@ -151,7 +159,6 @@ export const ThreadWorkflowState = Schema.Struct({
   revisionCycles: NonNegativeInt,
   consecutiveFailureCount: NonNegativeInt,
   lastFailureFingerprint: Schema.NullOr(Schema.String),
-  approvedPlanId: Schema.NullOr(PlanId),
   candidateRunId: Schema.NullOr(RunId),
   workspaceDigest: Schema.NullOr(Schema.String),
   checks: Schema.Array(WorkflowCheckResult),

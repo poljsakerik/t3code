@@ -8000,6 +8000,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const candidates = (() => {
           switch (kind) {
             case "verified-workflows":
+              // Must match the partial index in migration 192, which predates dropping 'planning'.
               return sql`
                 SELECT thread_id FROM orchestration_v2_projection_threads
                 WHERE CASE WHEN json_valid(payload_json)

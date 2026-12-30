@@ -276,7 +276,7 @@ const make = Effect.gen(function* () {
 
     const resolveAgent = Effect.fn("resolveAgent")(function* (
       agentId: string,
-      stage: "planner" | "implementer" | "reviewer",
+      stage: "implementer" | "reviewer",
     ) {
       const projectMatches = projectAgents.filter(
         ({ definition }) => definition.id === agentId || definition.name === agentId,
@@ -338,7 +338,6 @@ const make = Effect.gen(function* () {
       );
     });
 
-    const planner = yield* resolveAgent(profile.planner, "planner");
     const implementer = yield* resolveAgent(profile.implementer, "implementer");
     const reviewers = yield* Effect.forEach(profile.reviewers, (id) =>
       resolveAgent(id, "reviewer"),
@@ -362,7 +361,6 @@ const make = Effect.gen(function* () {
 
     const resolvedProfile = yield* decodeResolvedWorkflowProfile({
       ...profile,
-      planner,
       implementer,
       reviewers,
     }).pipe(

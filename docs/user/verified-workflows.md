@@ -1,12 +1,12 @@
 # Verified workflows
 
-Verified workflows turn a request into a plan, an implementation, deterministic checks, and independent agent reviews. A workflow is only marked **Verified** after every configured check passes and every configured reviewer approves the same repository revision.
+Verified workflows turn a request into an implementation, deterministic checks, and independent agent reviews. A workflow is only marked **Verified** after every configured check passes and every configured reviewer approves the same repository revision.
 
 On web and desktop, open the command palette (Cmd+K / Ctrl+K). In a project thread, choose **New verified workflow in [project]** with the profile you want. Project profiles appear before global profiles. To start from anywhere, choose **New verified workflow...**, select a global profile, then select a project in that environment.
 
-The planner may ask clarifying questions. Send a message to refine its proposed plan. When you’re ready, choose **Implement plan** below the conversation.
+Describe the task and send it. The implementer starts right away and may ask clarifying questions. Reviewers judge the result against your messages; they do not receive attached files, so describe anything important in text.
 
-T3 Code runs the configured implementer, then runs checks in order until one fails or all pass. Once the checks pass, all configured reviewers start in parallel. The implementer receives failed checks and blocking review findings. Every repair starts a fresh round of checks and reviews.
+When the implementer finishes, T3 Code runs checks in order until one fails or all pass. Once the checks pass, all configured reviewers start in parallel. The implementer receives failed checks and blocking review findings. Every repair starts a fresh round of checks and reviews.
 
 Each verification round appears as its own card in the conversation. The card updates while checks and reviewers run, then retains their verdicts, findings, commands, and failure output after the workflow moves on. Open a reviewer from the card to inspect its full thread. Reviewers belong to the workflow as subagents and appear in the Agents panel, rather than as separate top-level conversations.
 
@@ -55,9 +55,6 @@ Put each agent's provider and model in `agent.ts` and its prompt in `instruction
 ```text
 .t3/
   agents/
-    planner/
-      agent.ts
-      instructions.md
     implementer/
       agent.ts
       instructions.md
@@ -86,7 +83,7 @@ Configuration modules support `model` and optional `description` and `effort` fi
 
 Skills added through **Agents → Edit agent → Skills**, or placed in `skills/<name>/SKILL.md`, belong to that agent. Their instructions are included when a new workflow is created, and their supporting files remain available in the skill folder. All workflow roles can use these attached skills.
 
-Legacy Markdown entries directly under `skills/`, and skill folders without a `SKILL.md`, name native provider skills. These references are supported only for reviewers, where they form an exclusive allowlist. An omitted or empty list disables native provider skills for that reviewer. Planner and implementer roles retain the provider's normal native skill configuration.
+Legacy Markdown entries directly under `skills/`, and skill folders without a `SKILL.md`, name native provider skills. These references are supported only for reviewers, where they form an exclusive allowlist. An omitted or empty list disables native provider skills for that reviewer. Implementers retain the provider's normal native skill configuration.
 
 Agents can attach [MCP connections](agents.md#mcp-connections) through their `connections/` directory. Authored Eve tools, hooks, extensions, sandbox configuration, and other executable capability slots are rejected for workflow agents. The provider harness remains responsible for tools and permissions. Markdown `instructions/` directories are supported; executable instruction modules are not.
 
@@ -96,6 +93,8 @@ Reviewers use a fresh native provider thread with a portable summary of the impl
 
 Skill entries use the provider's canonical names. For example, a plugin that exposes one `impeccable` skill with a `critique` mode is assigned as `impeccable:impeccable`, even when its invocation is `/impeccable critique`. Codex fails the reviewer before sending its prompt when an assigned skill is unavailable. Claude passes the configured allowlist directly to its native skill filter without a separate availability preflight.
 
+Profiles that still name a `planner` keep working; the entry is ignored.
+
 Each configured profile appears in the command palette by name. For example:
 
 ```yaml
@@ -103,7 +102,6 @@ Each configured profile appears in the command palette by name. For example:
 version: 1
 id: default
 name: Default verified workflow
-planner: planner
 implementer: implementer
 reviewers:
   - correctness

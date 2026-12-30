@@ -1,8 +1,5 @@
 import { Button } from "./ui/button";
 import { reviewableRun } from "@t3tools/contracts/orchestrationV2";
-import type { PlanId } from "@t3tools/contracts/baseSchemas";
-import { hasActionableProposedPlan } from "../session-logic";
-import { shouldShowPlanFollowUpPrompt } from "./ChatView.logic";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -4012,11 +4009,6 @@ export default function ChatView(props: ChatViewProps) {
     ]
       .filter((part) => part !== null)
       .join(" · ") || null;
-  const workflowStatus = serverProjection?.thread.workflow?.status;
-  const planned =
-    workflowStatus === "planned"
-      ? serverProjection?.plans.findLast((plan) => plan.kind === "proposed_plan")
-      : undefined;
   const canSendFollowUp =
     canOperateThread &&
     !isAgentConversation &&
@@ -4025,16 +4017,7 @@ export default function ChatView(props: ChatViewProps) {
     !isRevertingCheckpoint &&
     !threadDetailLoading &&
     !activeEnvironmentUnavailable;
-  const showPlanFollowUpPrompt =
-    canSendFollowUp &&
-    shouldShowPlanFollowUpPrompt({
-      workflowStatus,
-      pendingUserInputCount: pendingUserInputs.length,
-      latestTurnSettled: latestRunSettled,
-      hasActionableProposedPlan: hasActionableProposedPlan(planned, workflowStatus),
-      hasComposerAttachments: composerHasAttachments,
-    });
-  const sendFollowUp = async (text: string, planId?: PlanId) => {
+  const sendFollowUp = async (text: string) => {
     if (!canSendFollowUp || activeThreadId === null || isSendBusy || sendInFlightRef.current)
       return;
     const messageId = newMessageId();
@@ -4049,7 +4032,6 @@ export default function ChatView(props: ChatViewProps) {
         runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
         dispatchMode: "start",
-        ...(planId ? { sourceProposedPlan: { threadId: activeThreadId, planId } } : {}),
       },
     }).finally(() => {
       sendInFlightRef.current = false;
@@ -4066,15 +4048,6 @@ export default function ChatView(props: ChatViewProps) {
   const implementReviewFindingsStable = useStableCallback((prompt: string) => {
     void sendFollowUp(prompt);
   });
-  const implementPlan = () => {
-    if (!planned) return;
-    const entry = serverTimelineEntries.findLast(
-      (entry) => entry.kind === "proposed-plan" && entry.proposedPlan.id === planned.id,
-    );
-    const markdown =
-      entry?.kind === "proposed-plan" ? entry.proposedPlan.planMarkdown : planned.markdown;
-    void sendFollowUp(`PLEASE IMPLEMENT THIS PLAN:\n${markdown.trim()}`, planned.id);
-  };
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   // A settled run that no review has covered yet can be sent to reviewers.
@@ -4095,7 +4068,6 @@ export default function ChatView(props: ChatViewProps) {
     ) : null;
   const timelineFooter =
     requestReviewAccessory === null &&
-    !showPlanFollowUpPrompt &&
     !mergeBackPending &&
     !hasThreadNow &&
     threadStatusLine === null &&
@@ -4119,16 +4091,6 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
         {hasQueuedTurns ? queuedRunsControl : null}
         {requestReviewAccessory}
-        {showPlanFollowUpPrompt ? (
-          <div className="chat-content-lane flex flex-wrap items-center gap-3 py-3">
-            <Button
-              size="sm"
-              disabled={isSendBusy || isWorking}
-              onClick={implementPlan}
-            >{gt`Implement plan`}</Button>
-            <span className="text-sm text-muted-foreground">{gt`Send a message to revise the plan.`}</span>
-          </div>
-        ) : null}
         {missingWorkspace !== null && activeThreadRef !== null ? (
           <MissingWorkspaceWarning
             thread={activeThreadRef}

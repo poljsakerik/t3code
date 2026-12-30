@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
-import { ResolvedWorkflowAgent } from "./verifiedWorkflow.ts";
+import { ResolvedWorkflowAgent, WorkflowStatus } from "./verifiedWorkflow.ts";
 
 const decodeWorkflowAgent = Schema.decodeUnknownSync(ResolvedWorkflowAgent);
 
@@ -44,5 +44,16 @@ describe("resolved workflow agents", () => {
         instructions: "Review the implementation.",
       }),
     ).toThrow();
+  });
+});
+
+describe("workflow status", () => {
+  it("reads saved planning stages as drafts so the thread stays usable", () => {
+    const decode = Schema.decodeUnknownSync(WorkflowStatus);
+    expect(["planning", "planned", "revising"].map((status) => decode(status))).toEqual([
+      "draft",
+      "draft",
+      "revising",
+    ]);
   });
 });

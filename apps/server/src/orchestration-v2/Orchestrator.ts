@@ -1,8 +1,5 @@
-import {
-  reviewableRun,
-  type OrchestrationV2PlanArtifact,
-} from "@t3tools/contracts/orchestrationV2";
-import type { WorkflowReviewResult, WorkflowStatus } from "@t3tools/contracts/verifiedWorkflow";
+import { reviewableRun } from "@t3tools/contracts/orchestrationV2";
+import type { WorkflowReviewResult } from "@t3tools/contracts/verifiedWorkflow";
 import {
   AgentMcpConnections,
   type ResolvedAgentDefinition,
@@ -10,6 +7,7 @@ import {
 import { collectReviewerResult, reviewerPrompt } from "../workflows/Reviewer.ts";
 import { AgentDefinitionService } from "../agents/AgentDefinitionService.ts";
 import { WorkflowConfigService } from "../workflows/WorkflowConfigService.ts";
+import { implementerPromptPrefix, workflowRequest } from "../workflows/WorkflowPrompts.ts";
 import {
   verificationStateOfWorkflow,
   workflowCandidateMessageOfRun,
@@ -592,14 +590,6 @@ export class OrchestratorCommandIdConflictError extends Schema.TaggedError<Orche
   override get message(): string {
     return `Command ${this.commandId} was already handled for thread ${this.receiptThreadId} and cannot be replayed for ${this.commandThreadId}.`;
   }
-}
-
-export function isProposedPlanImplementable(input: {
-  readonly planStatus: OrchestrationV2PlanArtifact["status"];
-  readonly workflowStatus: WorkflowStatus | null | undefined;
-}): boolean {
-  if (input.planStatus === "active") return true;
-  return input.workflowStatus === "planned" && input.planStatus === "completed";
 }
 
 const agentMcpConnectionsEqual = Schema.toEquivalence(Schema.UndefinedOr(AgentMcpConnections));
@@ -5602,7 +5592,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               revisionCycles: 0,
               consecutiveFailureCount: 0,
               lastFailureFingerprint: null,
-              approvedPlanId: null,
               candidateRunId: null,
               workspaceDigest: null,
               checks: [],
@@ -5905,14 +5894,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? undefined
             : yield* getProjectionWithPendingEvents(review.reviewerThreadId, events);
         if (child === undefined || child.runs.length === 0) {
-          const plan = projection.plans.find(
-            (candidate) => candidate.id === workflow.approvedPlanId,
-          );
-          if (reviewer === undefined || plan?.kind !== "proposed_plan") {
+          if (reviewer === undefined || workflow.profile === undefined) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
-              cause: "A workflow review requires its configured reviewer and approved plan.",
+              cause: "A workflow review requires its configured reviewer.",
             });
           }
           const base = `workflow:${encodeURIComponent(command.threadId)}:${review.revision}:review:${encodeURIComponent(review.reviewerId)}`;
@@ -5931,7 +5917,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               startCommandId: CommandId.make(`command:${base}:start`),
               messageId: MessageId.make(`message:${base}`),
               task: `Review revision ${review.revision} of this verified workflow.`,
-              context: `Approved plan:\n${plan.markdown}\n\nDeterministic checks:\n${checks}`,
+              context: `User request:\n${workflowRequest(workflow.profile, projection.messages)}\n\nDeterministic checks:\n${checks}`,
               ...(child ? { existingThread: child.thread } : {}),
             },
             events,
@@ -10294,13 +10280,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.thread.agent?.definition.skills ??
       reviewer?.skills ??
       command.workflowSkillAllowlist;
-    const workflowAgent =
-      reviewer ??
-      (workflow?.profile === undefined
-        ? undefined
-        : workflow.approvedPlanId === null && command.sourcePlanRef === undefined
-          ? workflow.profile.planner
-          : workflow.profile.implementer);
+    const workflowAgent = reviewer ?? workflow?.profile?.implementer;
     const agentMcpConnections =
       projection.thread.agent?.definition.mcpConnections ??
       workflowAgent?.mcpConnections ??
@@ -10310,137 +10290,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       workflowAgent?.modelSelection ??
       command.modelSelection ??
       projection.thread.modelSelection;
-    if (workflow !== null && workflow.profile !== undefined) {
-      if (workflow.status === "draft") {
-        const now = yield* DateTime.now;
-        const nextWorkflow = {
+    const workflowStage =
+      workflow?.status === "draft"
+        ? "start"
+        : workflow?.status === "needs_human" &&
+            command.createdBy === "user" &&
+            command.creationSource !== "server"
+          ? "resume"
+          : null;
+    if (workflow?.profile !== undefined && workflowStage !== null) {
+      const now = yield* DateTime.now;
+      const thread: OrchestrationV2AppThread = {
+        ...projection.thread,
+        workflow: {
           ...workflow,
-          status: "planning" as const,
-          updatedAt: DateTime.formatIso(now),
-        };
-        const thread: OrchestrationV2AppThread = {
-          ...projection.thread,
-          workflow: nextWorkflow,
-          interactionMode: "plan",
-          providerInstanceId: modelSelection.instanceId,
-          modelSelection,
-          updatedAt: now,
-        };
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "thread.workflow-updated",
-          threadId: command.threadId,
-          providerInstanceId: thread.providerInstanceId,
-          occurredAt: now,
-          payload: thread,
-        });
-        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
-        workflowPromptPrefix = `${workflow.profile.planner.instructions}\n\nThis is the planning phase of a verified workflow. Clarify material choices with A/B/C options and finish with one proposed plan. Do not modify the workspace.\n\nUser request:\n`;
-      } else if (
-        (workflow.status === "planning" || workflow.status === "planned") &&
-        command.sourcePlanRef !== undefined
-      ) {
-        const now = yield* DateTime.now;
-        const nextWorkflow = {
-          ...workflow,
-          status: "implementing" as const,
+          status: workflowStage === "start" ? "implementing" : "revising",
           revision: workflow.revision + 1,
-          approvedPlanId: command.sourcePlanRef.planId,
-          checks: [],
-          reviews: [],
-          terminalReason: null,
-          updatedAt: DateTime.formatIso(now),
-        };
-        const selected = modelSelection;
-        const thread: OrchestrationV2AppThread = {
-          ...projection.thread,
-          workflow: nextWorkflow,
-          providerInstanceId: selected.instanceId,
-          modelSelection: selected,
-          interactionMode: "default",
-          updatedAt: now,
-        };
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "thread.workflow-updated",
-          threadId: command.threadId,
-          providerInstanceId: selected.instanceId,
-          occurredAt: now,
-          payload: thread,
-        });
-        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
-        workflowPromptPrefix = `${workflow.profile.implementer.instructions}\n\nImplement the approved plan completely. T3 Code will run the configured deterministic checks and independent reviewers after this turn.\n\n`;
-      } else if (
-        workflow.status === "planned" &&
-        command.createdBy === "user" &&
-        command.creationSource !== "server"
-      ) {
-        // Refining a proposed plan reopens planning until the planner settles.
-        const now = yield* DateTime.now;
-        const thread: OrchestrationV2AppThread = {
-          ...projection.thread,
-          workflow: {
-            ...workflow,
-            status: "planning" as const,
-            updatedAt: DateTime.formatIso(now),
-          },
-          updatedAt: now,
-        };
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "thread.workflow-updated",
-          threadId: command.threadId,
-          providerInstanceId: thread.providerInstanceId,
-          occurredAt: now,
-          payload: thread,
-        });
-        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
-      } else if (
-        workflow.status === "needs_human" &&
-        command.createdBy === "user" &&
-        command.creationSource !== "server"
-      ) {
-        const now = yield* DateTime.now;
-        const resumesPlanning = workflow.approvedPlanId === null;
-        const nextWorkflow = {
-          ...workflow,
-          status: resumesPlanning ? ("planning" as const) : ("revising" as const),
-          revision: resumesPlanning ? workflow.revision : workflow.revision + 1,
           consecutiveFailureCount: 0,
           lastFailureFingerprint: null,
           terminalReason: null,
           updatedAt: DateTime.formatIso(now),
-        };
-        const selected = modelSelection;
-        const thread: OrchestrationV2AppThread = {
-          ...projection.thread,
-          workflow: nextWorkflow,
-          providerInstanceId: selected.instanceId,
-          modelSelection: selected,
-          interactionMode: resumesPlanning ? "plan" : "default",
-          updatedAt: now,
-        };
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "thread.workflow-updated",
-          threadId: command.threadId,
-          providerInstanceId: selected.instanceId,
-          occurredAt: now,
-          payload: thread,
-        });
-        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
-        workflowPromptPrefix = resumesPlanning
-          ? `${workflow.profile.planner.instructions}\n\nThe planning phase required human guidance. Use the user's guidance, clarify any remaining material choices with A/B/C options, and finish with one proposed plan. Do not modify the workspace.\n\nUser guidance:\n`
-          : `${workflow.profile.implementer.instructions}\n\nThe workflow required human guidance. Apply the user's guidance and finish the implementation; all deterministic checks and reviewers will run again.\n\nUser guidance:\n`;
-      }
+        },
+        providerInstanceId: modelSelection.instanceId,
+        modelSelection,
+        interactionMode: "default",
+        updatedAt: now,
+      };
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.workflow-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: thread,
+      });
+      projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+      workflowPromptPrefix = implementerPromptPrefix(workflow.profile, workflowStage);
     }
 
     // Native goal commands must not steer an existing turn.
@@ -10917,17 +10804,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Proposed plan ${command.sourcePlanRef?.planId} belongs to a different project.`,
       });
     }
-    const sourceWorkflowStatus =
-      command.sourcePlanRef?.threadId === command.threadId
-        ? workflow?.status
-        : sourcePlanProjection?.thread.workflow?.status;
-    if (
-      sourcePlan !== null &&
-      !isProposedPlanImplementable({
-        planStatus: sourcePlan.status,
-        workflowStatus: sourceWorkflowStatus,
-      })
-    ) {
+    if (sourcePlan !== null && sourcePlan.status !== "active") {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,

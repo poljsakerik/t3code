@@ -1,4 +1,3 @@
-import type { ThreadWorkflowState } from "@t3tools/contracts/verifiedWorkflow";
 import type { OrchestrationV2PlanArtifact } from "@t3tools/contracts/orchestrationV2";
 import * as NodeSqlite from "node:sqlite";
 
@@ -5416,8 +5415,6 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
 describe.each([
   { name: "same thread" },
   { name: "new thread", newThread: true },
-  { name: "verified workflow", workflow: true, status: "completed" },
-  { name: "verified workflow refinement", workflow: true, refine: true },
   { name: "missing plan", missing: true, rejection: "does not exist" },
   { name: "todo list", todoList: true, rejection: "does not exist" },
   { name: "superseded plan", status: "superseded", rejection: "cannot be implemented" },
@@ -5430,8 +5427,6 @@ describe.each([
 ] as const)("%s", (scenario) => {
   const options: {
     newThread?: boolean;
-    workflow?: boolean;
-    refine?: boolean;
     status?: OrchestrationV2PlanArtifact["status"];
     missing?: boolean;
     todoList?: boolean;
@@ -5471,49 +5466,6 @@ describe.each([
             creationSource: "web",
           });
         }
-        const implementerSelection = { ...modelSelection, model: "workflow-implementer" };
-        if (options.workflow) {
-          const thread = yield* projections.getThread(sourceThreadId);
-          const agent = {
-            id: "agent",
-            name: "Agent",
-            skills: [],
-            instructions: "Follow the plan.",
-          };
-          const workflow: ThreadWorkflowState = {
-            profileId: "verified",
-            workspaceRoot: "/workspace",
-            profile: {
-              version: 1,
-              id: "verified",
-              name: "Verified",
-              planner: { ...agent, modelSelection },
-              implementer: { ...agent, modelSelection: implementerSelection },
-              reviewers: [agent],
-              checks: [{ id: "check", name: "Check", run: "true", timeoutMs: 1000 }],
-              limits: { maxRevisionCycles: 3, identicalFailureLimit: 2 },
-            },
-            status: "planned",
-            revision: 0,
-            revisionCycles: 0,
-            consecutiveFailureCount: 0,
-            lastFailureFingerprint: null,
-            approvedPlanId: null,
-            candidateRunId: null,
-            workspaceDigest: null,
-            checks: [],
-            reviews: [],
-            terminalReason: null,
-            updatedAt: DateTime.formatIso(now),
-          };
-          yield* projections.apply({
-            id: EventId.make("seed-workflow"),
-            type: "thread.workflow-updated",
-            threadId: sourceThreadId,
-            occurredAt: now,
-            payload: { ...thread, workflow },
-          });
-        }
         if (!options.missing) {
           yield* projections.apply({
             id: EventId.make("seed-plan"),
@@ -5546,7 +5498,7 @@ describe.each([
           messageId: MessageId.make("implementation-message"),
           text: "Implement the plan.",
           attachments: [],
-          ...(options.refine ? {} : { sourcePlanRef: { threadId: sourceThreadId, planId } }),
+          sourcePlanRef: { threadId: sourceThreadId, planId },
           dispatchMode: { type: "defer_start" },
           createdBy: "user",
           creationSource: "web",
@@ -5563,22 +5515,8 @@ describe.each([
           messageRoles: ["user"],
         });
         assert.equal(records.runs.length, 1);
-        if (options.refine) {
-          // Refining reopens planning and leaves the proposed plan actionable.
-          assert.equal(records.thread.workflow?.status, "planning");
-          assert.equal(records.thread.workflow?.approvedPlanId, null);
-          assert.equal((yield* projections.getPlan(sourceThreadId, planId))?.status, "active");
-          return;
-        }
         assert.deepEqual(records.runs[0]?.sourcePlanRef, { threadId: sourceThreadId, planId });
         assert.equal((yield* projections.getPlan(sourceThreadId, planId))?.status, "completed");
-        if (options.workflow) {
-          assert.equal(records.thread.workflow?.status, "implementing");
-          assert.equal(records.thread.workflow?.approvedPlanId, planId);
-          assert.equal(records.thread.workflow?.revision, 1);
-          assert.deepEqual(records.runs[0]?.modelSelection, implementerSelection);
-          assert.include(records.messages[0]!.text, "Implement the approved plan completely.");
-        }
       }).pipe(Effect.provide(layerTest)),
   );
 });

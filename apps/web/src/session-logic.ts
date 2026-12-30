@@ -1,4 +1,3 @@
-import type { WorkflowStatus } from "@t3tools/contracts/verifiedWorkflow";
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
@@ -1254,12 +1253,3 @@ export function deriveCanInterruptRunningThread(
 }
 
 export type { TurnDiffSummary };
-
-export function hasActionableProposedPlan(
-  plan: { readonly status: string } | null | undefined,
-  workflowStatus?: WorkflowStatus,
-): boolean {
-  return (
-    plan?.status === "active" || (workflowStatus === "planned" && plan?.status === "completed")
-  );
-}

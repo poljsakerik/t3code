@@ -1,5 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { ThreadWorkflowState } from "@t3tools/contracts/verifiedWorkflow";
+import { implementerPromptPrefix } from "../workflows/WorkflowPrompts.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -42,7 +43,6 @@ import {
   EventId,
   MessageId,
   NodeId,
-  PlanId,
   RuntimeRequestId,
   TurnItemId,
   ProjectId,
@@ -1265,8 +1265,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-eve-project-" });
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-eve-home-" });
       for (const [directory, name, model] of [
-        [root, "planner", "anthropic/claude-sonnet-4-6"],
-        [root, "implementer", "openai/gpt-5.4"],
+        [root, "implementer", "anthropic/claude-sonnet-4-6"],
         [home, "reviewer", "openai/gpt-5.4"],
       ] as const) {
         const agent = path.join(directory, ".t3", "agents", name);
@@ -1286,7 +1285,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           version: 1,
           id: "verified",
           name: "Verified",
-          planner: "planner",
           implementer: "implementer",
           reviewers: ["reviewer"],
           checks: [{ id: "check", name: "Check", run: "true" }],
@@ -1336,7 +1334,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         "Instructions for reviewer.",
       );
       assert.deepEqual(projection.runs[0]?.modelSelection, claudeModelSelection);
-      assert.equal((yield* orchestrator.getThreadShell(threadId))?.workflow?.status, "planning");
+      assert.equal(
+        (yield* orchestrator.getThreadShell(threadId))?.workflow?.status,
+        "implementing",
+      );
+      assert.equal(projection.thread.workflow?.revision, 1);
+      assert.equal(projection.thread.interactionMode, "default");
+      assert.include(projection.messages[0]!.text, "Instructions for implementer.");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -1748,7 +1752,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             version: 1,
             id: "done-workflow",
             name: "Done workflow",
-            planner: agent,
             implementer: agent,
             reviewers: [agent],
             checks: [{ id: "tests", name: "Tests", run: "true", timeoutMs: 1000 }],
@@ -1759,7 +1762,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           revisionCycles: 0,
           consecutiveFailureCount: 0,
           lastFailureFingerprint: null,
-          approvedPlanId: null,
           candidateRunId: run.id,
           workspaceDigest: "digest",
           checks: [],
@@ -1819,112 +1821,91 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  describe.each([
-    ["draft", false],
-    ["planning", false],
-    ["planned", false],
-    ["implementing", true],
-    ["revising", true],
-    ["needs_human", false],
-    ["needs_human", true],
-  ] as const)("%s %s", (status, hasPlan) => {
-    it.effect(
-      `runs the configured agent during ${status} (${hasPlan ? "implementation" : "planning"})`,
-      () =>
-        Effect.gen(function* () {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const sink = yield* EventSink.EventSinkV2;
-          const now = yield* DateTime.now;
-          const threadId = ThreadId.make(`fixed-agent-${status}-${hasPlan}`);
-          yield* orchestrator.dispatch({
-            type: "thread.create",
-            commandId: CommandId.make(`create-${threadId}`),
-            threadId,
-            projectId: ProjectId.make("fixed-agent-project"),
-            title: "Fixed agent",
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: "/workspace",
-            createdBy: "user",
-            creationSource: "web",
-          });
-          const thread = (yield* orchestrator.getThreadProjection(threadId)).thread;
-          const implementerSelection = { ...modelSelection, model: "gpt-5.4-agent" };
-          const agent = { id: "agent", name: "Agent", instructions: "Do the job.", skills: [] };
-          const workflow: ThreadWorkflowState = {
-            profileId: "fixed",
-            workspaceRoot: "/workspace",
-            profile: {
-              version: 1,
-              id: "fixed",
-              name: "Fixed",
-              planner: {
-                ...agent,
-                modelSelection: claudeModelSelection,
-                mcpConnections: { docs: { url: "https://docs.example/mcp", description: "Docs" } },
+  describe.each(["draft", "implementing", "revising", "needs_human"] as const)("%s", (status) => {
+    it.effect(`runs the configured implementer during ${status}`, () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make(`fixed-agent-${status}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create-${threadId}`),
+          threadId,
+          projectId: ProjectId.make("fixed-agent-project"),
+          title: "Fixed agent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: "/workspace",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const thread = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        const implementerSelection = { ...modelSelection, model: "gpt-5.4-agent" };
+        const agent = { id: "agent", name: "Agent", instructions: "Do the job.", skills: [] };
+        const workflow: ThreadWorkflowState = {
+          profileId: "fixed",
+          workspaceRoot: "/workspace",
+          profile: {
+            version: 1,
+            id: "fixed",
+            name: "Fixed",
+            implementer: {
+              ...agent,
+              modelSelection: implementerSelection,
+              mcpConnections: {
+                issues: { url: "https://issues.example/mcp", description: "Issues" },
               },
-              implementer: {
-                ...agent,
-                modelSelection: implementerSelection,
-                mcpConnections: {
-                  issues: { url: "https://issues.example/mcp", description: "Issues" },
-                },
-              },
-              reviewers: [agent],
-              checks: [{ id: "check", name: "Check", run: "true", timeoutMs: 1000 }],
-              limits: { maxRevisionCycles: 3, identicalFailureLimit: 2 },
             },
-            status,
-            revision: 0,
-            revisionCycles: 0,
-            consecutiveFailureCount: 0,
-            lastFailureFingerprint: null,
-            approvedPlanId: hasPlan ? PlanId.make("approved") : null,
-            candidateRunId: null,
-            workspaceDigest: null,
-            checks: [],
-            reviews: [],
-            terminalReason: null,
-            updatedAt: DateTime.formatIso(now),
-          };
-          yield* sink.write({
-            events: [
-              {
-                id: EventId.make(`seed-${threadId}`),
-                type: "thread.workflow-updated",
-                threadId,
-                occurredAt: now,
-                payload: { ...thread, workflow },
-              },
-            ],
-          });
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make(`dispatch-${threadId}`),
-            threadId,
-            messageId: MessageId.make(`message-${threadId}`),
-            text: "Continue.",
-            attachments: [],
-            modelSelection: { instanceId: alternateInstanceId, model: "wrong-model" },
-            dispatchMode: { type: "start_immediately" },
-            createdBy: "user",
-            creationSource: "web",
-          });
-          const projection = yield* orchestrator.getThreadProjection(threadId);
-          assert.deepEqual(
-            projection.runs[0]?.modelSelection,
-            hasPlan ? implementerSelection : claudeModelSelection,
-          );
-          assert.deepEqual(
-            projection.runs[0]?.agentMcpConnections,
-            hasPlan
-              ? workflow.profile!.implementer.mcpConnections
-              : workflow.profile!.planner.mcpConnections,
-          );
-          assert.isUndefined(projection.runs[0]?.workflowSkillAllowlist);
-        }),
+            reviewers: [agent],
+            checks: [{ id: "check", name: "Check", run: "true", timeoutMs: 1000 }],
+            limits: { maxRevisionCycles: 3, identicalFailureLimit: 2 },
+          },
+          status,
+          revision: 0,
+          revisionCycles: 0,
+          consecutiveFailureCount: 0,
+          lastFailureFingerprint: null,
+          candidateRunId: null,
+          workspaceDigest: null,
+          checks: [],
+          reviews: [],
+          terminalReason: null,
+          updatedAt: DateTime.formatIso(now),
+        };
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`seed-${threadId}`),
+              type: "thread.workflow-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...thread, workflow },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`dispatch-${threadId}`),
+          threadId,
+          messageId: MessageId.make(`message-${threadId}`),
+          text: "Continue.",
+          attachments: [],
+          modelSelection: { instanceId: alternateInstanceId, model: "wrong-model" },
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(projection.runs[0]?.modelSelection, implementerSelection);
+        assert.deepEqual(
+          projection.runs[0]?.agentMcpConnections,
+          workflow.profile!.implementer.mcpConnections,
+        );
+        assert.isUndefined(projection.runs[0]?.workflowSkillAllowlist);
+      }),
     );
   });
 
@@ -2063,7 +2044,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const sink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const planId = PlanId.make("workflow-review-plan");
       const parentId = ThreadId.make("workflow-subagents-parent");
       const secondId = ThreadId.make("workflow-subagents-second");
       const freshId = ThreadId.make("workflow-subagents-fresh");
@@ -2099,7 +2079,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           version: 1,
           id: "default",
           name: "Default",
-          planner: agent("planner"),
           implementer: agent("implementer"),
           reviewers: [
             agent("second"),
@@ -2113,7 +2092,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         revisionCycles: 0,
         consecutiveFailureCount: 0,
         lastFailureFingerprint: null,
-        approvedPlanId: planId,
         candidateRunId: runId,
         workspaceDigest: "digest",
         checks: [],
@@ -2138,18 +2116,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             payload: { ...parent, workflow },
           },
           {
-            id: EventId.make("workflow-subagents-plan"),
-            type: "plan.updated",
+            id: EventId.make("workflow-subagents-request"),
+            type: "message.updated",
             threadId: parentId,
+            runId,
             occurredAt: now,
             payload: {
-              id: planId,
+              id: MessageId.make("workflow-request"),
               threadId: parentId,
               runId,
               nodeId: rootId,
-              status: "completed",
-              kind: "proposed_plan",
-              markdown: "Fix the login regression.",
+              role: "user",
+              text: `${implementerPromptPrefix(workflow.profile!, "start")}Fix the login regression.`,
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
             },
           },
           {
@@ -2256,7 +2240,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         assert.equal(task.runId, runId);
         assert.equal(task.completionDelivery?.state, "disposed");
         assert.lengthOf(child.runs, 1);
-        assert.include(child.messages[0]!.text, "Approved plan:\nFix the login regression.");
+        assert.include(child.messages[0]!.text, "User request:\nFix the login regression.");
         assert.include(child.messages[0]!.text, "Return only one JSON object");
         const startCommandId = CommandId.make(
           `command:workflow:${encodeURIComponent(parentId)}:1:review:${encodeURIComponent(childId === secondId ? "second" : "fresh")}:start`,

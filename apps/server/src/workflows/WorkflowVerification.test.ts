@@ -4,7 +4,7 @@ import type {
   ThreadWorkflowState,
   WorkflowReviewResult,
 } from "@t3tools/contracts/verifiedWorkflow";
-import { MessageId, PlanId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -22,7 +22,6 @@ const workflow: ThreadWorkflowState = {
   revisionCycles: 1,
   consecutiveFailureCount: 0,
   lastFailureFingerprint: null,
-  approvedPlanId: PlanId.make("plan-1"),
   candidateRunId: RunId.make("run-2"),
   workspaceDigest: "digest",
   checks: [],
@@ -62,7 +61,7 @@ describe("verified workflow projection", () => {
     });
   });
 
-  it("projects live, approved, and human-required phases without inventing planning cards", () => {
+  it("projects live, approved, and human-required phases without inventing cards before checks", () => {
     expect(verificationStateOfWorkflow(workflow)?.phase).toBe("checking");
     expect(verificationStateOfWorkflow({ ...workflow, status: "reviewing" })?.phase).toBe(
       "reviewing",
@@ -79,7 +78,7 @@ describe("verified workflow projection", () => {
         reviews: [review("failed", null, "Invalid response")],
       }),
     ).toMatchObject({ phase: "needs_human", itemStatus: "failed" });
-    expect(verificationStateOfWorkflow({ ...workflow, status: "planning" })).toBeNull();
+    expect(verificationStateOfWorkflow({ ...workflow, status: "implementing" })).toBeNull();
   });
 
   it("separates reviewer execution status from its review verdict", () => {

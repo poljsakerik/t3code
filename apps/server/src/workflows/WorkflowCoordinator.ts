@@ -129,7 +129,7 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
   const track = (id: ThreadId, workflow: ThreadWorkflowState | null | undefined) => {
     if (
       workflow?.profile &&
-      ["planning", "implementing", "checking", "revising", "reviewing"].includes(workflow.status)
+      ["implementing", "checking", "revising", "reviewing"].includes(workflow.status)
     ) {
       active.add(id);
     } else {
@@ -340,18 +340,6 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
   }) {
     const profile = input.workflow.profile;
     if (profile === undefined) return;
-    const plan = input.projection.plans.find(
-      (candidate) => candidate.id === input.workflow.approvedPlanId,
-    );
-    if (plan === undefined || plan.kind !== "proposed_plan") {
-      yield* markNeedsHuman({
-        threadId: input.projection.thread.id,
-        workflow: { ...input.workflow, approvedPlanId: null },
-        reason: "The approved plan is no longer available.",
-        key: "missing-plan",
-      });
-      return;
-    }
     const runningReviews: WorkflowReviewResult[] = profile.reviewers.map((reviewer) => ({
       reviewerId: reviewer.id,
       reviewerThreadId: reviewThreadId(
@@ -485,49 +473,6 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
     track(threadId, workflow);
     if (workflow === null || workflow.profile === undefined) return;
 
-    if (workflow.status === "planning") {
-      const plan = projection.plans.findLast(
-        (candidate) => candidate.kind === "proposed_plan" && candidate.status === "active",
-      );
-      const plannerRun = projection.runs.at(-1);
-      // While a refinement run is in flight, an earlier run's plan is stale.
-      if (
-        plan !== undefined &&
-        plannerRun !== undefined &&
-        plan.runId !== plannerRun.id &&
-        !terminalRun(plannerRun.status)
-      ) {
-        return;
-      }
-      if (plan === undefined) {
-        if (
-          plannerRun !== undefined &&
-          terminalRun(plannerRun.status) &&
-          plannerRun.status !== "completed"
-        ) {
-          yield* markNeedsHuman({
-            threadId,
-            workflow,
-            reason: `Planner run ended as ${plannerRun.status}.`,
-            key: `planner-${plannerRun.status}`,
-          });
-        }
-        return;
-      }
-      const now = yield* DateTime.now;
-      yield* updateWorkflow({
-        threadId,
-        currentStatus: "planning",
-        workflow: {
-          ...workflow,
-          status: "planned",
-          updatedAt: DateTime.formatIso(now),
-        },
-        key: `planned:${plan.id}`,
-      });
-      return;
-    }
-
     if (workflow.status === "reviewing") {
       yield* collectReviews({ projection, workflow });
       return;
@@ -613,9 +558,7 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
       }
       if (
         active.has(event.threadId) &&
-        (event.type === "plan.updated" ||
-          event.type === "run.updated" ||
-          event.type === "checkpoint.captured")
+        (event.type === "run.updated" || event.type === "checkpoint.captured")
       ) {
         return schedule(event.threadId);
       }

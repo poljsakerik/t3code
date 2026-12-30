@@ -1,4 +1,3 @@
-import { shouldShowPlanFollowUpPrompt } from "./ChatView.logic";
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
@@ -1289,36 +1288,5 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
-  });
-});
-
-describe("shouldShowPlanFollowUpPrompt", () => {
-  const base = {
-    pendingUserInputCount: 0,
-    latestTurnSettled: true,
-    hasActionableProposedPlan: true,
-    hasComposerAttachments: false,
-  };
-  it("allows workflow plan actions without a plan mode toggle", () => {
-    const plannedWorkflow = {
-      ...base,
-      workflowStatus: "planned" as const,
-    };
-    expect(shouldShowPlanFollowUpPrompt(plannedWorkflow)).toBe(true);
-    expect(shouldShowPlanFollowUpPrompt({ ...plannedWorkflow, latestTurnSettled: false })).toBe(
-      false,
-    );
-    expect(shouldShowPlanFollowUpPrompt({ ...plannedWorkflow, pendingUserInputCount: 1 })).toBe(
-      false,
-    );
-    expect(shouldShowPlanFollowUpPrompt({ ...plannedWorkflow, hasComposerAttachments: true })).toBe(
-      false,
-    );
-    expect(
-      shouldShowPlanFollowUpPrompt({ ...plannedWorkflow, hasActionableProposedPlan: false }),
-    ).toBe(false);
-    expect(
-      shouldShowPlanFollowUpPrompt({ ...plannedWorkflow, workflowStatus: "implementing" }),
-    ).toBe(false);
   });
 });

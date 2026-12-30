@@ -1365,7 +1365,7 @@ export function resolveThreadStatusPill(input: {
     !thread.hasPendingUserInput &&
     thread.interactionMode === "plan" &&
     isLatestRunSettled(thread.latestRun, thread.runtime) &&
-    (thread.hasActionableProposedPlan || thread.workflow?.status === "planned");
+    thread.hasActionableProposedPlan;
   if (hasPlanReadyPrompt) {
     return {
       label: msg("Plan Ready"),

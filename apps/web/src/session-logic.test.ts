@@ -1,4 +1,3 @@
-import { hasActionableProposedPlan } from "./session-logic";
 import {
   MessageId,
   RuntimeRequestId,
@@ -135,21 +134,6 @@ describe("V2 session presentation", () => {
     expect(entries[0]?.id).toBe(verification.id);
     expect(entries[1]?.kind).toBe("message");
     expect(entries[1]?.id).toBe(completion.messageId);
-  });
-
-  it("treats a completed proposed plan as actionable only for a planned workflow", () => {
-    const completedPlan = {
-      id: PlanId.make("plan-completed"),
-      createdAt: "2026-06-20T00:00:00.000Z",
-      updatedAt: "2026-06-20T00:01:00.000Z",
-      runId: RunId.make("run-completed"),
-      planMarkdown: "Plan",
-      status: "completed" as const,
-    };
-
-    expect(hasActionableProposedPlan(completedPlan)).toBe(false);
-    expect(hasActionableProposedPlan(completedPlan, "planning")).toBe(false);
-    expect(hasActionableProposedPlan(completedPlan, "planned")).toBe(true);
   });
 
   it("uses run status as the settlement boundary", () => {

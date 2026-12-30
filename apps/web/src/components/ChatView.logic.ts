@@ -1,4 +1,4 @@
-import { summarizeThreadWorkflow, type WorkflowStatus } from "@t3tools/contracts/verifiedWorkflow";
+import { summarizeThreadWorkflow } from "@t3tools/contracts/verifiedWorkflow";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -1832,20 +1832,4 @@ export function isThreadEnvironmentLocked(input: {
   readonly activeProviderThreadId: ProviderThreadId | null;
 }): boolean {
   return input.messageCount > 0 || input.hasRuntime || input.activeProviderThreadId !== null;
-}
-
-export function shouldShowPlanFollowUpPrompt(input: {
-  readonly workflowStatus: WorkflowStatus | undefined;
-  readonly pendingUserInputCount: number;
-  readonly latestTurnSettled: boolean;
-  readonly hasActionableProposedPlan: boolean;
-  readonly hasComposerAttachments: boolean;
-}): boolean {
-  return (
-    input.workflowStatus === "planned" &&
-    input.pendingUserInputCount === 0 &&
-    input.latestTurnSettled &&
-    input.hasActionableProposedPlan &&
-    !input.hasComposerAttachments
-  );
 }

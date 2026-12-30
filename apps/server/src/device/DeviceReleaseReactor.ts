@@ -1,4 +1,5 @@
-import type { OrchestrationV2DomainEvent, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -61,7 +62,7 @@ const make = Effect.gen(function* () {
 
   const start: DeviceReleaseReactor["Service"]["start"] = () =>
     forkParked(
-      Stream.runForEach(engine.streamDomainEvents, handle).pipe(
+      Stream.runForEach(engine.streamReactorEvents("lifecycle"), handle).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("device release event stream failed", { cause }),
         ),

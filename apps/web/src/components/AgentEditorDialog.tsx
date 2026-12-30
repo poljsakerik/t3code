@@ -1,11 +1,11 @@
+import { useMessages, T, useGT } from "gt-react";
 import { AgentSkillsEditor } from "./AgentSkillsEditor";
 import { useId, useRef, useState } from "react";
 import type {
   AgentDefinition,
   AgentInstructionDocument,
-  EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentDefinitions";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { projectEnvironment } from "../state/projects";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -39,6 +39,7 @@ export function AgentEditorDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const gt = useGT();
   const detail = useEnvironmentQuery(
     agent
       ? projectEnvironment.agentDefinition({
@@ -66,14 +67,14 @@ export function AgentEditorDialog({
     >
       <DialogPopup className="sm:max-w-2xl" showCloseButton={!saving && !skillsBusy}>
         <DialogHeader>
-          <DialogTitle>{agent ? `Edit ${agent.name}` : "Create agent"}</DialogTitle>
+          <DialogTitle>{agent ? gt`Edit ${{ name: agent.name }}` : gt`Create agent`}</DialogTitle>
           <DialogDescription>
             {scopeLabel}
-            {!agent && parent ? ` · Subagent of ${parent.name}` : ""}
+            {!agent && parent ? ` · ${gt`Subagent of ${{ name: parent.name }}`}` : ""}
           </DialogDescription>
         </DialogHeader>
         {agent ? (
-          <div className="flex gap-2 px-6 pb-4" role="group" aria-label="Agent settings">
+          <div className="flex gap-2 px-6 pb-4" role="group" aria-label={gt`Agent settings`}>
             <Button
               variant={tab === "instructions" ? "secondary" : "ghost"}
               size="sm"
@@ -81,7 +82,7 @@ export function AgentEditorDialog({
               onClick={() => setTab("instructions")}
               aria-pressed={tab === "instructions"}
             >
-              Instructions
+              <T>Instructions</T>
             </Button>
             <Button
               variant={tab === "skills" ? "secondary" : "ghost"}
@@ -90,7 +91,7 @@ export function AgentEditorDialog({
               onClick={() => setTab("skills")}
               aria-pressed={tab === "skills"}
             >
-              Skills
+              <T>Skills</T>
             </Button>
           </div>
         ) : null}
@@ -107,13 +108,15 @@ export function AgentEditorDialog({
           <>
             {discarding ? (
               <div className="mx-6 mb-4 space-y-3 rounded-lg border p-3">
-                <p className="text-sm">Discard your unsaved changes?</p>
+                <p className="text-sm">
+                  <T>Discard your unsaved changes?</T>
+                </p>
                 <div className="flex gap-2">
                   <Button size="sm" variant="outline" onClick={() => setDiscarding(false)}>
-                    Keep editing
+                    <T>Keep editing</T>
                   </Button>
                   <Button size="sm" variant="destructive" onClick={onClose}>
-                    Discard changes
+                    <T>Discard changes</T>
                   </Button>
                 </div>
               </div>
@@ -126,12 +129,12 @@ export function AgentEditorDialog({
                       {detail.error}
                     </p>
                     <Button variant="outline" onClick={detail.refresh}>
-                      Try again
+                      <T>Try again</T>
                     </Button>
                   </>
                 ) : (
                   <p role="status" className="text-sm text-muted-foreground">
-                    Loading instructions…
+                    <T>Loading instructions…</T>
                   </p>
                 )}
               </div>
@@ -183,12 +186,14 @@ function AgentEditorForm({
   onSaved: () => void;
 }) {
   // Keep the loaded version paired with the draft even if the query refreshes.
+  const gt = useGT();
   const [sources] = useState(documents);
   const [selected, setSelected] = useState(sources[0]);
   const [name, setName] = useState("");
   const [content, setContent] = useState(selected?.content ?? "");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const resolve = useMessages();
   const [error, setError] = useState<string | null>(null);
   const id = useId();
   const create = useAtomCommand(projectEnvironment.createAgentDefinition, { reportFailure: false });
@@ -225,7 +230,7 @@ function AgentEditorForm({
             },
           });
       if (result._tag === "Success") onSaved();
-      else setError(formatEnvironmentQueryError(result.cause));
+      else setError(formatEnvironmentQueryError(result.cause, resolve));
     })().finally(() => {
       savingRef.current = false;
       setSaving(false);
@@ -243,7 +248,9 @@ function AgentEditorForm({
       <div className="space-y-5 overflow-y-auto px-6 pb-6">
         {!agent ? (
           <div className="space-y-2">
-            <Label htmlFor={`${id}-name`}>Name</Label>
+            <Label htmlFor={`${id}-name`}>
+              <T>Name</T>
+            </Label>
             <Input
               id={`${id}-name`}
               value={name}
@@ -258,16 +265,18 @@ function AgentEditorForm({
               }}
             />
             <p className="text-xs text-muted-foreground">
-              After creating the agent, open its Skills tab to add skills.
+              <T>After creating the agent, open its Skills tab to add skills.</T>
             </p>
             <p id={`${id}-name-hint`} className="text-xs text-muted-foreground">
-              Start with a letter or number. Use letters, numbers, hyphens, or underscores.
+              <T>Start with a letter or number. Use letters, numbers, hyphens, or underscores.</T>
             </p>
           </div>
         ) : null}
         {sources.length > 1 ? (
           <div className="space-y-2">
-            <Label htmlFor={`${id}-source`}>Instruction source</Label>
+            <Label htmlFor={`${id}-source`}>
+              <T>Instruction source</T>
+            </Label>
             <select
               id={`${id}-source`}
               className="h-9 w-full rounded-lg border bg-background px-2 text-sm"
@@ -289,16 +298,20 @@ function AgentEditorForm({
             </select>
             {dirty ? (
               <p className="text-xs text-muted-foreground">
-                Save or discard changes before editing another source.
+                <T>Save or discard changes before editing another source.</T>
               </p>
             ) : null}
           </div>
         ) : null}
         {selected ? (
           <div className="space-y-2">
-            <Label htmlFor={`${id}-instructions`}>Instructions</Label>
+            <Label htmlFor={`${id}-instructions`}>
+              <T>Instructions</T>
+            </Label>
             <p id={`${id}-instructions-hint`} className="text-xs text-muted-foreground">
-              Describe what this agent should do and how it should work. Markdown is supported.
+              <T>
+                Describe what this agent should do and how it should work. Markdown is supported.
+              </T>
             </p>
             <Textarea
               id={`${id}-instructions`}
@@ -308,7 +321,7 @@ function AgentEditorForm({
               required={!agent}
               aria-describedby={`${id}-instructions-hint`}
               style={{ fieldSizing: "fixed", minHeight: "16rem" }}
-              placeholder="You are a code reviewer. Focus on correctness, clarity, and…"
+              placeholder={gt`You are a code reviewer. Focus on correctness, clarity, and…`}
               onChange={(event) => {
                 setContent(event.target.value);
                 onDirtyChange(
@@ -320,8 +333,7 @@ function AgentEditorForm({
         ) : null}
         {otherInstructionPaths.length > 0 ? (
           <p className="text-xs text-muted-foreground">
-            Additional instruction sources must be edited on disk:{" "}
-            {otherInstructionPaths.join(", ")}
+            {gt`Edit additional instruction sources on disk (${{ paths: otherInstructionPaths.join(", ") }}).`}
           </p>
         ) : null}
         {error ? (
@@ -332,13 +344,13 @@ function AgentEditorForm({
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
-          Cancel
+          <T>Cancel</T>
         </Button>
         <Button
           type="submit"
           disabled={saving || !selected || !dirty || (!agent && (!validName || !content.trim()))}
         >
-          {saving ? "Saving…" : agent ? "Save changes" : "Create agent"}
+          {saving ? gt`Saving…` : agent ? gt`Save changes` : gt`Create agent`}
         </Button>
       </DialogFooter>
     </form>

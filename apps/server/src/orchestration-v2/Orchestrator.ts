@@ -1,3 +1,20 @@
+import {
+  reviewableRun,
+  type OrchestrationV2PlanArtifact,
+} from "@t3tools/contracts/orchestrationV2";
+import type { WorkflowReviewResult, WorkflowStatus } from "@t3tools/contracts/verifiedWorkflow";
+import {
+  AgentMcpConnections,
+  type ResolvedAgentDefinition,
+} from "@t3tools/contracts/agentDefinitions";
+import { collectReviewerResult, reviewerPrompt } from "../workflows/Reviewer.ts";
+import { AgentDefinitionService } from "../agents/AgentDefinitionService.ts";
+import { WorkflowConfigService } from "../workflows/WorkflowConfigService.ts";
+import {
+  verificationStateOfWorkflow,
+  workflowCandidateMessageOfRun,
+  workflowReviewerExecution,
+} from "../workflows/WorkflowVerification.ts";
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import {
@@ -1511,11 +1528,14 @@ function queueTailModelSelection(
 
 function instanceDisabledForProject(
   settings: Pick<ServerSettingsValue, "providerInstances" | "projectSettingsOverrides">,
-  projectId: ProjectId,
+  projectId: ProjectId | null,
   providerInstanceId: ProviderInstanceId,
 ): boolean {
   const projectOverride =
-    settings.projectSettingsOverrides[projectId]?.providerInstances?.[providerInstanceId]?.enabled;
+    projectId === null
+      ? undefined
+      : settings.projectSettingsOverrides[projectId]?.providerInstances?.[providerInstanceId]
+          ?.enabled;
   if (projectOverride !== undefined) return !projectOverride;
   const machineInstance = Object.hasOwn(settings.providerInstances, providerInstanceId)
     ? settings.providerInstances[providerInstanceId]
@@ -2292,6 +2312,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runtimePolicy
       .resolve({ thread, modelSelection, includeWorkspace: false })
       .pipe(Effect.map((policy) => policy.cwd));
+  const agentDefinitions = yield* Effect.serviceOption(AgentDefinitionService);
+  const workflowConfigs = yield* Effect.serviceOption(WorkflowConfigService);
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   // Usage snapshots repeat the running turn. Once the queue is empty, only parking
@@ -2381,13 +2403,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   const providerSessionIdFor = (input: {
+    readonly dedicated: boolean;
     readonly adapter: ProviderAdapter.ProviderAdapter["Service"];
     readonly providerInstanceId: ProviderInstanceId;
     readonly threadId: ThreadId;
   }) =>
     input.adapter.getCapabilities().pipe(
       Effect.flatMap((capabilities) =>
-        capabilities.sessions.supportsMultipleProviderThreadsPerSession
+        !input.dedicated && capabilities.sessions.supportsMultipleProviderThreadsPerSession
           ? Effect.succeed(
               idAllocator.derive.providerSession({
                 providerInstanceId: input.providerInstanceId,
@@ -3987,17 +4010,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const reusableCheckpointScope =
         storedCheckpointScope?.cwd === executionCwd ? storedCheckpointScope : undefined;
       const checkpointScope =
-        reusableCheckpointScope ??
-        (yield* checkpointService
-          .prepareRootRunScope({
-            threadId,
-            runId: queuedRun.id,
-            rootNodeId: rootNode.id,
-            providerThreadId: queuedProviderThread.id,
-            cwd: executionCwd,
-            createdAt: now,
-          })
-          .pipe(mapQueuedStartError));
+        projection.thread.agent !== undefined
+          ? null
+          : (reusableCheckpointScope ??
+            (yield* checkpointService
+              .prepareRootRunScope({
+                threadId,
+                runId: queuedRun.id,
+                rootNodeId: rootNode.id,
+                providerThreadId: queuedProviderThread.id,
+                cwd: executionCwd,
+                createdAt: now,
+              })
+              .pipe(mapQueuedStartError)));
       const providerSessionId =
         (!canResumeAcrossInstances &&
         queuedProviderThread.providerSessionId !== null &&
@@ -4007,6 +4032,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (yield* providerAdapters.get(queuedRun.providerInstanceId).pipe(
           Effect.flatMap((adapter) =>
             providerSessionIdFor({
+              dedicated:
+                projection.thread.agent !== undefined ||
+                queuedRun.workflowSkillAllowlist !== undefined ||
+                queuedRun.agentMcpConnections !== undefined,
               adapter,
               providerInstanceId: queuedRun.providerInstanceId,
               threadId,
@@ -5528,7 +5557,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 })
                 .pipe(mapDispatchError(command)),
           });
-    const plannerSelection = command.modelSelection;
+
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
     const threadGroupsEnabled =
@@ -5561,6 +5590,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       creationSource: command.creationSource,
       id: command.threadId,
       projectId: command.projectId,
+      workflow:
+        workflowConfig === undefined
+          ? null
+          : {
+              profileId: workflowConfig.profile.id,
+              workspaceRoot: workflowConfig.workspaceRoot,
+              profile: workflowConfig.profile,
+              status: "draft",
+              revision: 0,
+              revisionCycles: 0,
+              consecutiveFailureCount: 0,
+              lastFailureFingerprint: null,
+              approvedPlanId: null,
+              candidateRunId: null,
+              workspaceDigest: null,
+              checks: [],
+              reviews: [],
+              terminalReason: null,
+              updatedAt: DateTime.formatIso(now),
+            },
       ...(command.agent === undefined ? {} : { agent: command.agent }),
       title: command.title,
       ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
@@ -5615,11 +5664,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitEvent({
       type: "thread.created",
       threadId: command.threadId,
-      providerInstanceId: plannerSelection.instanceId,
+      providerInstanceId: command.modelSelection.instanceId,
       occurredAt: now,
       payload: thread,
     });
+    if (launcher !== undefined && madeGroup !== undefined) {
+      yield* emitEvent({
+        type: "thread.tags-updated",
+        threadId: launcher.id,
+        providerInstanceId: launcher.providerInstanceId,
+        occurredAt: now,
+        payload: { ...launcher, group: madeGroup },
+      });
+    }
     if (command.importedNativeThread !== undefined) {
+      const providerThreadId = nativeImportProviderThreadId(
+        command.modelSelection.instanceId,
+        command.importedNativeThread.ref,
+      );
+      // Deleted threads retain provider records referenced by their runs.
+      const retained = yield* projectionStore
+        .hasProviderThread(command.threadId, providerThreadId)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
       yield* emitEvent({
         type: "provider-thread.updated",
         threadId: command.threadId,
@@ -5627,11 +5697,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: command.modelSelection.instanceId,
         occurredAt: now,
         payload: {
-          id: idAllocator.derive.providerThread({
-            driver: command.importedNativeThread.ref.driver,
-            providerInstanceId: command.modelSelection.instanceId,
-            nativeThreadId: command.importedNativeThread.ref.nativeId,
-          }),
+          id: retained
+            ? IdAllocator.deriveReimportedProviderThread(providerThreadId, command.threadId)
+            : providerThreadId,
           driver: command.importedNativeThread.ref.driver,
           providerInstanceId: command.modelSelection.instanceId,
           providerSessionId: null,
@@ -5712,53 +5780,95 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: thread,
     });
-    if (launcher !== undefined && madeGroup !== undefined) {
-      yield* emitEvent({
-        type: "thread.tags-updated",
-        threadId: launcher.id,
-        providerInstanceId: launcher.providerInstanceId,
-        occurredAt: now,
-        payload: { ...launcher, group: madeGroup },
-      });
+
+    const workflow = command.workflow;
+    const verificationState = verificationStateOfWorkflow(workflow);
+    const candidateRun =
+      workflow.candidateRunId === null
+        ? undefined
+        : projection.runs.find((run) => run.id === workflow.candidateRunId);
+    const rootNode =
+      candidateRun?.rootNodeId === null || candidateRun?.rootNodeId === undefined
+        ? undefined
+        : projection.nodes.find((node) => node.id === candidateRun.rootNodeId);
+    if (verificationState === null || candidateRun === undefined || rootNode === undefined) {
+      return;
     }
-    if (command.importedNativeThread !== undefined) {
-      const providerThreadId = nativeImportProviderThreadId(
-        command.modelSelection.instanceId,
-        command.importedNativeThread.ref,
-      );
-      // Deleted threads retain provider records referenced by their runs.
-      const retained = yield* projectionStore
-        .hasProviderThread(command.threadId, providerThreadId)
-        .pipe(
-          Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-          ),
+
+    const verificationItemId = idAllocator.derive.workflowVerificationTurnItem({
+      threadId: command.threadId,
+      revision: verificationState.revision,
+    });
+    const existingVerification = projection.turnItems.find(
+      (item) => item.id === verificationItemId && item.type === "workflow_verification",
+    );
+    const parentProviderTurn = providerTurnForRun(projection, candidateRun);
+    const verificationItem: OrchestrationV2TurnItem = {
+      id: verificationItemId,
+      threadId: command.threadId,
+      runId: candidateRun.id,
+      nodeId: rootNode.id,
+      providerThreadId: candidateRun.providerThreadId,
+      providerTurnId: parentProviderTurn?.id ?? null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: existingVerification?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
+      status: verificationState.itemStatus,
+      title: workflow.profile?.name ?? workflow.profileId,
+      startedAt: existingVerification?.startedAt ?? now,
+      completedAt: verificationState.terminal ? (existingVerification?.completedAt ?? now) : null,
+      updatedAt: now,
+      type: "workflow_verification",
+      profileId: workflow.profileId,
+      profileName: workflow.profile?.name ?? workflow.profileId,
+      revision: verificationState.revision,
+      phase: verificationState.phase,
+      configuredChecks: [...(workflow.profile?.checks ?? [])],
+      reviewerLabels:
+        workflow.profile?.reviewers.map((reviewer) => ({
+          id: reviewer.id,
+          name: reviewer.name,
+        })) ?? [],
+      checks: [...workflow.checks],
+      reviews: [...workflow.reviews],
+      terminalReason: workflow.terminalReason,
+    };
+    yield* emitEvent({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      runId: candidateRun.id,
+      nodeId: rootNode.id,
+      providerInstanceId: candidateRun.providerInstanceId,
+      occurredAt: now,
+      payload: verificationItem,
+    });
+
+    if (verificationState.phase === "approved") {
+      const candidateMessage = workflowCandidateMessageOfRun(projection.turnItems, candidateRun.id);
+      if (candidateMessage !== undefined) {
+        const completionItemId = idAllocator.derive.workflowCompletionTurnItem({
+          threadId: command.threadId,
+          revision: verificationState.revision,
+        });
+        const existingCompletion = projection.turnItems.find(
+          (item) => item.id === completionItemId && item.type === "assistant_message",
         );
-      yield* emitEvent({
-        type: "provider-thread.updated",
-        threadId: command.threadId,
-        driver: command.importedNativeThread.ref.driver,
-        providerInstanceId: command.modelSelection.instanceId,
-        occurredAt: now,
-        payload: {
-          id: retained
-            ? IdAllocator.deriveReimportedProviderThread(providerThreadId, command.threadId)
-            : providerThreadId,
-          driver: command.importedNativeThread.ref.driver,
-          providerInstanceId: command.modelSelection.instanceId,
-          providerSessionId: null,
-          appThreadId: command.threadId,
-          ownerNodeId: null,
-          nativeThreadRef: command.importedNativeThread.ref,
-          nativeConversationHeadRef: null,
-          status: "not_loaded",
-          firstRunOrdinal: null,
-          lastRunOrdinal: null,
-          handoffIds: [],
-          forkedFrom: null,
-          contextUsage: null,
-          nativeMetadata: command.importedNativeThread.metadata ?? null,
-          createdAt: now,
+        const completionItem: OrchestrationV2TurnItem = {
+          id: completionItemId,
+          threadId: command.threadId,
+          runId: candidateRun.id,
+          nodeId: candidateMessage.nodeId ?? rootNode.id,
+          providerThreadId: candidateMessage.providerThreadId,
+          providerTurnId: candidateMessage.providerTurnId,
+          nativeItemRef: null,
+          parentItemId: verificationItem.id,
+          ordinal:
+            existingCompletion?.ordinal ??
+            Math.max(yield* nextTurnItemOrdinal(projection), verificationItem.ordinal + 1),
+          status: "completed",
+          title: null,
+          startedAt: existingCompletion?.startedAt ?? now,
+          completedAt: existingCompletion?.completedAt ?? now,
           updatedAt: now,
           type: "assistant_message",
           messageId: candidateMessage.messageId,
@@ -8943,43 +9053,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (isLaunchCompletion(message)
             ? session.reportsSteerAcceptance || session.reportsLaunchNoticeReads
             : session.reportsSteerAcceptance && message.notification === undefined);
-        const turnItem: OrchestrationV2TurnItem = {
-          createdBy: input.createdBy,
-          creationSource: input.creationSource,
-          ...(input.scheduledTaskId === undefined
-            ? {}
-            : { scheduledTaskId: input.scheduledTaskId }),
-          ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
-          ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
-          ...(input.idleCompaction === undefined ? {} : { idleCompaction: input.idleCompaction }),
-          id: idAllocator.derive.userTurnItem({ messageId: input.messageId }),
-          threadId: input.command.threadId,
-          runId: messageInput.runId,
-          nodeId: messageInput.nodeId,
-          providerThreadId: messageInput.providerThreadId,
-          providerTurnId: messageInput.providerTurnId,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: messageInput.ordinal ?? (yield* nextTurnItemOrdinal(input.projection)),
-          status: awaitingReceipt ? "pending" : "completed",
-          title: null,
-          startedAt: now,
-          completedAt: awaitingReceipt ? null : now,
-          updatedAt: now,
-          type: "user_message",
-          messageId: input.messageId,
-          inputIntent:
-            input.command.type === "message.dispatch" && input.command.inputIntent !== undefined
-              ? input.command.inputIntent
-              : input.command.type === "queued-message.promote-to-steer"
-              ? "promoted_queued_to_steer"
-              : "steer",
-          text: input.text,
-          attachments: input.attachments,
-          ...(input.context ? { context: input.context } : {}),
-          ...(messageInput.modelSwitch === undefined
-            ? {}
-            : { modelSwitch: messageInput.modelSwitch }),
+        const turnItem: OrchestrationV2TurnItem = makeMessageInputTurnItem(
+          {
+            createdBy: input.createdBy,
+            creationSource: input.creationSource,
+            ...(input.scheduledTaskId === undefined
+              ? {}
+              : { scheduledTaskId: input.scheduledTaskId }),
+            ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
+            ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
+            ...(input.idleCompaction === undefined ? {} : { idleCompaction: input.idleCompaction }),
+            id: idAllocator.derive.userTurnItem({ messageId: input.messageId }),
+            threadId: input.command.threadId,
+            runId: messageInput.runId,
+            nodeId: messageInput.nodeId,
+            providerThreadId: messageInput.providerThreadId,
+            providerTurnId: messageInput.providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: messageInput.ordinal ?? (yield* nextTurnItemOrdinal(input.projection)),
+            status: awaitingReceipt ? "pending" : "completed",
+            title: null,
+            startedAt: now,
+            completedAt: awaitingReceipt ? null : now,
+            updatedAt: now,
+            type: "user_message",
+            messageId: input.messageId,
+            inputIntent:
+              input.command.type === "message.dispatch" && input.command.inputIntent !== undefined
+                ? input.command.inputIntent
+                : input.command.type === "queued-message.promote-to-steer"
+                  ? "promoted_queued_to_steer"
+                  : "steer",
+            text: input.text,
+            attachments: input.attachments,
+            ...(input.context ? { context: input.context } : {}),
+            ...(messageInput.modelSwitch === undefined
+              ? {}
+              : { modelSwitch: messageInput.modelSwitch }),
           },
           input.command.type === "message.dispatch"
             ? (input.command.messageKind ?? "conversation")
@@ -9200,6 +9311,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         existingTargetProviderThread?.providerSessionId ??
         (yield* mapDispatchError(input.command)(
           providerSessionIdFor({
+            dedicated:
+              input.projection.thread.agent !== undefined ||
+              targetRun.workflowSkillAllowlist !== undefined ||
+              targetRun.agentMcpConnections !== undefined,
             adapter: targetAdapter,
             providerInstanceId: input.modelSelection.instanceId,
             threadId: input.command.threadId,
@@ -9323,25 +9438,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       input.projection.thread,
       input.modelSelection,
     ).pipe(mapDispatchError(input.command));
-    const checkpointScope = yield* checkpointService
-      .prepareRootRunScope({
-        threadId: input.command.threadId,
-        runId: targetRun.id,
-        rootNodeId: nextRootNodeId,
-        providerThreadId: restartProviderThread.id,
-        cwd: checkpointCwd ?? input.projection.thread.worktreePath ?? session.providerSession.cwd,
-        createdAt: now,
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorDispatchError({
-              commandId: input.command.commandId,
-              commandType: input.command.type,
-              cause,
-            }),
-        ),
-      );
+    const checkpointScope =
+      input.projection.thread.agent !== undefined
+        ? null
+        : yield* checkpointService
+            .prepareRootRunScope({
+              threadId: input.command.threadId,
+              runId: targetRun.id,
+              rootNodeId: nextRootNodeId,
+              providerThreadId: restartProviderThread.id,
+              cwd:
+                checkpointCwd ??
+                input.projection.thread.worktreePath ??
+                session.providerSession.cwd,
+              createdAt: now,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestratorDispatchError({
+                    commandId: input.command.commandId,
+                    commandType: input.command.type,
+                    cause,
+                  }),
+              ),
+            );
     const restartedRun: OrchestrationV2Run = {
       ...targetRun,
       providerInstanceId: input.modelSelection.instanceId,
@@ -9478,15 +9599,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: nextRootNode,
     });
-    yield* emitEvent({
-      type: "checkpoint-scope.created",
-      threadId: input.command.threadId,
-      runId: targetRun.id,
-      nodeId: nextRootNodeId,
-      providerInstanceId: input.modelSelection.instanceId,
-      occurredAt: now,
-      payload: checkpointScope,
-    });
+    if (checkpointScope !== null)
+      yield* emitEvent({
+        type: "checkpoint-scope.created",
+        threadId: input.command.threadId,
+        runId: targetRun.id,
+        nodeId: nextRootNodeId,
+        providerInstanceId: input.modelSelection.instanceId,
+        occurredAt: now,
+        payload: checkpointScope,
+      });
     // The restart replaces the run's input, so the wake it was running can no longer be
     // settled at its terminal. Its provider turn was running, so the wake already landed.
     yield* acceptDelegatedCompletionDelivery({
@@ -9681,6 +9803,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly answeredRunId?: RunId | undefined;
     },
   ) {
+    if (
+      command.messageKind === "workflow_instruction" &&
+      (command.createdBy !== "system" || command.creationSource !== "server")
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Workflow instructions can only be dispatched by the server coordinator.",
+      });
+    }
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
       command.manualContinuationOfRunId,
@@ -10141,7 +10273,176 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       projection = applyToProjection(projection, event);
     }
-    let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    let workflowPromptPrefix = "";
+    const workflow = projection.thread.workflow ?? null;
+    const parentThreadId = projection.thread.lineage.parentThreadId;
+    const pendingParentWorkflow = (yield* Ref.get(events)).findLast(
+      (event) => event.threadId === parentThreadId && event.type === "thread.workflow-updated",
+    );
+    const parentWorkflow =
+      projection.thread.lineage.relationshipToParent === "subagent" && parentThreadId !== null
+        ? pendingParentWorkflow?.type === "thread.workflow-updated"
+          ? pendingParentWorkflow.payload.workflow
+          : (yield* projectionStore.getThread(parentThreadId).pipe(mapDispatchError(command)))
+              .workflow
+        : null;
+    const reviewerId = parentWorkflow?.reviews.find(
+      (review) => review.reviewerThreadId === command.threadId,
+    )?.reviewerId;
+    const reviewer = parentWorkflow?.profile?.reviewers.find((agent) => agent.id === reviewerId);
+    const workflowSkillAllowlist =
+      projection.thread.agent?.definition.skills ??
+      reviewer?.skills ??
+      command.workflowSkillAllowlist;
+    const workflowAgent =
+      reviewer ??
+      (workflow?.profile === undefined
+        ? undefined
+        : workflow.approvedPlanId === null && command.sourcePlanRef === undefined
+          ? workflow.profile.planner
+          : workflow.profile.implementer);
+    const agentMcpConnections =
+      projection.thread.agent?.definition.mcpConnections ??
+      workflowAgent?.mcpConnections ??
+      command.agentMcpConnections;
+    let modelSelection =
+      projection.thread.agent?.definition.modelSelection ??
+      workflowAgent?.modelSelection ??
+      command.modelSelection ??
+      projection.thread.modelSelection;
+    if (workflow !== null && workflow.profile !== undefined) {
+      if (workflow.status === "draft") {
+        const now = yield* DateTime.now;
+        const nextWorkflow = {
+          ...workflow,
+          status: "planning" as const,
+          updatedAt: DateTime.formatIso(now),
+        };
+        const thread: OrchestrationV2AppThread = {
+          ...projection.thread,
+          workflow: nextWorkflow,
+          interactionMode: "plan",
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          updatedAt: now,
+        };
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.workflow-updated",
+          threadId: command.threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: thread,
+        });
+        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+        workflowPromptPrefix = `${workflow.profile.planner.instructions}\n\nThis is the planning phase of a verified workflow. Clarify material choices with A/B/C options and finish with one proposed plan. Do not modify the workspace.\n\nUser request:\n`;
+      } else if (
+        (workflow.status === "planning" || workflow.status === "planned") &&
+        command.sourcePlanRef !== undefined
+      ) {
+        const now = yield* DateTime.now;
+        const nextWorkflow = {
+          ...workflow,
+          status: "implementing" as const,
+          revision: workflow.revision + 1,
+          approvedPlanId: command.sourcePlanRef.planId,
+          checks: [],
+          reviews: [],
+          terminalReason: null,
+          updatedAt: DateTime.formatIso(now),
+        };
+        const selected = modelSelection;
+        const thread: OrchestrationV2AppThread = {
+          ...projection.thread,
+          workflow: nextWorkflow,
+          providerInstanceId: selected.instanceId,
+          modelSelection: selected,
+          interactionMode: "default",
+          updatedAt: now,
+        };
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.workflow-updated",
+          threadId: command.threadId,
+          providerInstanceId: selected.instanceId,
+          occurredAt: now,
+          payload: thread,
+        });
+        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+        workflowPromptPrefix = `${workflow.profile.implementer.instructions}\n\nImplement the approved plan completely. T3 Code will run the configured deterministic checks and independent reviewers after this turn.\n\n`;
+      } else if (
+        workflow.status === "planned" &&
+        command.createdBy === "user" &&
+        command.creationSource !== "server"
+      ) {
+        // Refining a proposed plan reopens planning until the planner settles.
+        const now = yield* DateTime.now;
+        const thread: OrchestrationV2AppThread = {
+          ...projection.thread,
+          workflow: {
+            ...workflow,
+            status: "planning" as const,
+            updatedAt: DateTime.formatIso(now),
+          },
+          updatedAt: now,
+        };
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.workflow-updated",
+          threadId: command.threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: thread,
+        });
+        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+      } else if (
+        workflow.status === "needs_human" &&
+        command.createdBy === "user" &&
+        command.creationSource !== "server"
+      ) {
+        const now = yield* DateTime.now;
+        const resumesPlanning = workflow.approvedPlanId === null;
+        const nextWorkflow = {
+          ...workflow,
+          status: resumesPlanning ? ("planning" as const) : ("revising" as const),
+          revision: resumesPlanning ? workflow.revision : workflow.revision + 1,
+          consecutiveFailureCount: 0,
+          lastFailureFingerprint: null,
+          terminalReason: null,
+          updatedAt: DateTime.formatIso(now),
+        };
+        const selected = modelSelection;
+        const thread: OrchestrationV2AppThread = {
+          ...projection.thread,
+          workflow: nextWorkflow,
+          providerInstanceId: selected.instanceId,
+          modelSelection: selected,
+          interactionMode: resumesPlanning ? "plan" : "default",
+          updatedAt: now,
+        };
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.workflow-updated",
+          threadId: command.threadId,
+          providerInstanceId: selected.instanceId,
+          occurredAt: now,
+          payload: thread,
+        });
+        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+        workflowPromptPrefix = resumesPlanning
+          ? `${workflow.profile.planner.instructions}\n\nThe planning phase required human guidance. Use the user's guidance, clarify any remaining material choices with A/B/C options, and finish with one proposed plan. Do not modify the workspace.\n\nUser guidance:\n`
+          : `${workflow.profile.implementer.instructions}\n\nThe workflow required human guidance. Apply the user's guidance and finish the implementation; all deterministic checks and reviewers will run again.\n\nUser guidance:\n`;
+      }
+    }
+
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -10579,11 +10880,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             summary: "Resumed thread",
           };
     const dispatchText =
-      command.manualContinuationOfRunId !== undefined
+      workflowPromptPrefix +
+      (command.manualContinuationOfRunId !== undefined
         ? ""
         : delegatedCompletion === undefined
           ? command.text
-          : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents);
+          : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents));
     const sourcePlanProjection =
       command.sourcePlanRef === undefined
         ? null
@@ -10647,6 +10949,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: { ...sourcePlan, status: "completed" },
           });
 
+    if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
+      const { targetRunId } = dispatchMode;
+      const targetRun = projection.runs.find((candidate) => candidate.id === targetRunId);
+      if (
+        targetRun !== undefined &&
+        (!workflowSkillAllowlistsEqual(targetRun.workflowSkillAllowlist, workflowSkillAllowlist) ||
+          !agentMcpConnectionsEqual(targetRun.agentMcpConnections, agentMcpConnections))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "A workflow skill policy change or MCP connection change requires a fresh provider thread and cannot steer or restart an active turn.",
+        });
+      }
+    }
     let steerWhenReadyRunId: RunId | undefined;
     if (dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;
@@ -10722,6 +11040,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       askingProviderThreadId === undefined
         ? dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext)
         : projection.providerThreads.find((candidate) => candidate.id === askingProviderThreadId);
+    const activeProviderThreadRun =
+      activeProviderThread === undefined
+        ? undefined
+        : projection.runs.findLast(
+            (candidate) => candidate.providerThreadId === activeProviderThread.id,
+          );
+    const workflowRuntimePolicyChanged =
+      activeProviderThread !== undefined &&
+      (!workflowSkillAllowlistsEqual(
+        activeProviderThreadRun?.workflowSkillAllowlist,
+        workflowSkillAllowlist,
+      ) ||
+        !agentMcpConnectionsEqual(
+          activeProviderThreadRun?.agentMcpConnections,
+          agentMcpConnections,
+        ));
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.
@@ -11183,40 +11517,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nodeId: rootNodeId,
           providerInstanceId: modelSelection.instanceId,
           occurredAt: now,
-          payload: {
-            id: existingItem.id,
-            threadId: command.threadId,
-            runId,
-            nodeId: rootNodeId,
-            providerThreadId: queuedProviderThread.id,
-            providerTurnId: null,
-            nativeItemRef: existingItem.nativeItemRef,
-            parentItemId: existingItem.parentItemId,
-            ordinal: existingItem.ordinal,
-            status: "pending",
-            title: existingItem.title,
-            startedAt: null,
-            completedAt: null,
-            updatedAt: now,
-            createdBy: command.createdBy,
-            creationSource: command.creationSource,
-            ...(command.scheduledTaskId === undefined
-              ? {}
-              : { scheduledTaskId: command.scheduledTaskId }),
-            ...(command.senderThreadId === undefined
-              ? {}
-              : { senderThreadId: command.senderThreadId }),
-            ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
-            ...(command.idleCompaction === undefined
-              ? {}
-              : { idleCompaction: command.idleCompaction }),
-            type: "user_message",
-            messageId: command.messageId,
-            inputIntent: "queued_turn",
-            text: dispatchText,
-            attachments: command.attachments,
-            ...(command.context ? { context: command.context } : {}),
-          },
+          payload: makeMessageInputTurnItem(
+            {
+              id: existingItem.id,
+              threadId: command.threadId,
+              runId,
+              nodeId: rootNodeId,
+              providerThreadId: queuedProviderThread.id,
+              providerTurnId: null,
+              nativeItemRef: existingItem.nativeItemRef,
+              parentItemId: existingItem.parentItemId,
+              ordinal: existingItem.ordinal,
+              status: "pending",
+              title: existingItem.title,
+              startedAt: null,
+              completedAt: null,
+              updatedAt: now,
+              createdBy: command.createdBy,
+              creationSource: command.creationSource,
+              ...(command.scheduledTaskId === undefined
+                ? {}
+                : { scheduledTaskId: command.scheduledTaskId }),
+              ...(command.senderThreadId === undefined
+                ? {}
+                : { senderThreadId: command.senderThreadId }),
+              ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
+              ...(command.idleCompaction === undefined
+                ? {}
+                : { idleCompaction: command.idleCompaction }),
+              type: "user_message",
+              messageId: command.messageId,
+              inputIntent: "queued_turn",
+              text: dispatchText,
+              attachments: command.attachments,
+              ...(command.context ? { context: command.context } : {}),
+            },
+            command.messageKind ?? "conversation",
+          ),
         });
       }
       if (queuedRunStop !== undefined) {
@@ -11380,6 +11717,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         reusableProviderThread?.providerSessionId ??
         (yield* mapDispatchError(command)(
           providerSessionIdFor({
+            dedicated:
+              projection.thread.agent !== undefined ||
+              workflowSkillAllowlist !== undefined ||
+              agentMcpConnections !== undefined,
             adapter,
             providerInstanceId: modelSelection.instanceId,
             threadId: command.threadId,
@@ -11549,38 +11890,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(askingProviderThreadId === undefined ? {} : { askingProviderThreadId }),
         ...(notification === undefined ? {} : { notification }),
       };
-      const turnItem = makeMessageInputTurnItem(
+      const turnItem: OrchestrationV2TurnItem = makeMessageInputTurnItem(
         {
-        createdBy: command.createdBy,
-        creationSource: command.creationSource,
-        ...(command.scheduledTaskId === undefined
-          ? {}
-          : { scheduledTaskId: command.scheduledTaskId }),
-        ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
-        ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
-        ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
-        id: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
-        threadId: command.threadId,
-        runId,
-        nodeId: rootNodeId,
-        providerThreadId,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: yield* nextTurnItemOrdinal(projection),
-        status: "completed",
-        title: null,
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
-        type: "user_message",
-        messageId: command.messageId,
-        inputIntent: command.inputIntent ?? "turn_start",
-        text: dispatchText,
-        ...(command.context ? { context: command.context } : {}),
-        attachments: command.attachments,
-        ...(freshContext ? { freshContext: true } : {}),
-        ...(run.contextHandoffId === null ? modelSwitchSince(projection, modelSelection) : {}),
+          createdBy: command.createdBy,
+          creationSource: command.creationSource,
+          ...(command.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: command.scheduledTaskId }),
+          ...(command.senderThreadId === undefined
+            ? {}
+            : { senderThreadId: command.senderThreadId }),
+          ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
+          ...(command.idleCompaction === undefined
+            ? {}
+            : { idleCompaction: command.idleCompaction }),
+          id: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
+          threadId: command.threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: yield* nextTurnItemOrdinal(projection),
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "user_message",
+          messageId: command.messageId,
+          inputIntent: command.inputIntent ?? "turn_start",
+          text: dispatchText,
+          ...(command.context ? { context: command.context } : {}),
+          attachments: command.attachments,
+          ...(freshContext ? { freshContext: true } : {}),
+          ...(run.contextHandoffId === null ? modelSwitchSince(projection, modelSelection) : {}),
         },
         command.messageKind ?? "conversation",
       );
@@ -11827,17 +12172,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     const targetProviderThread =
-      isProviderSwitch && !canResumeAcrossInstances
-        ? rootProviderThreadsForProvider(
-            projection,
-            modelSelection.instanceId,
-            yield* readProviderThreadsRetiredByCompaction(projection),
-          )[0]
-        : activeProviderThread;
+      workflowRuntimePolicyChanged ||
+      (isProviderSwitch &&
+        (workflowSkillAllowlist !== undefined || agentMcpConnections !== undefined))
+        ? undefined
+        : isProviderSwitch && !canResumeAcrossInstances
+          ? rootProviderThreadsForProvider(
+              projection,
+              modelSelection.instanceId,
+              yield* readProviderThreadsRetiredByCompaction(projection),
+            )[0]
+          : activeProviderThread;
     const providerSessionId =
       (canResumeAcrossInstances ? undefined : targetProviderThread?.providerSessionId) ??
       (yield* mapDispatchError(command)(
         providerSessionIdFor({
+          dedicated:
+            projection.thread.agent !== undefined ||
+            workflowSkillAllowlist !== undefined ||
+            agentMcpConnections !== undefined,
           adapter,
           providerInstanceId: modelSelection.instanceId,
           threadId: command.threadId,
@@ -12325,35 +12678,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
-    const checkpointScope = yield* checkpointService
-      .prepareRootRunScope({
-        threadId: command.threadId,
-        runId,
-        rootNodeId,
-        providerThreadId: providerThread.id,
-        cwd:
-          checkpointCwd ??
-          existingProviderSession?.cwd ??
-          projection.thread.worktreePath ??
-          process.cwd(),
-        createdAt: now,
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause,
-            }),
-        ),
-      );
+    const checkpointScope =
+      projection.thread.agent !== undefined
+        ? null
+        : yield* checkpointService
+            .prepareRootRunScope({
+              threadId: command.threadId,
+              runId,
+              rootNodeId,
+              providerThreadId: providerThread.id,
+              cwd:
+                checkpointCwd ??
+                existingProviderSession?.cwd ??
+                projection.thread.worktreePath ??
+                process.cwd(),
+              createdAt: now,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestratorDispatchError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    cause,
+                  }),
+              ),
+            );
     const run: OrchestrationV2Run = {
       id: runId,
       threadId: command.threadId,
       ordinal,
       providerInstanceId: modelSelection.instanceId,
       modelSelection,
+      ...(agentMcpConnections === undefined ? {} : { agentMcpConnections }),
+      ...(workflowSkillAllowlist === undefined ? {} : { workflowSkillAllowlist }),
       providerThreadId: providerThread.id,
       userMessageId: command.messageId,
       rootNodeId,
@@ -12438,45 +12796,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(askingProviderThreadId === undefined ? {} : { askingProviderThreadId }),
       ...(notification === undefined ? {} : { notification }),
     };
-    const turnItem = makeMessageInputTurnItem(
+    const turnItem: OrchestrationV2TurnItem = makeMessageInputTurnItem(
       {
-      createdBy: command.createdBy,
-      creationSource: command.creationSource,
-      ...(command.scheduledTaskId === undefined
-        ? {}
-        : { scheduledTaskId: command.scheduledTaskId }),
-      ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
-      ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
-      ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
-      id: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
-      threadId: command.threadId,
-      runId,
-      nodeId: rootNodeId,
-      providerThreadId: providerThread.id,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: ordinal * 100,
-      status: "completed",
-      title: null,
-      startedAt: now,
-      completedAt: now,
-      updatedAt: now,
-      type: "user_message",
-      messageId: command.messageId,
-      inputIntent: command.inputIntent ?? "turn_start",
-      text: dispatchText,
-      ...(command.context ? { context: command.context } : {}),
-      attachments: command.attachments,
-      ...(run.contextHandoffId === null
-        ? modelSwitchSince(
-            projection,
-            modelSelection,
-            // Side chats do not show the parent's runs.
-            sideChatFork ? undefined : sourceRun?.modelSelection,
-          )
-        : {}),
-    };
+        createdBy: command.createdBy,
+        creationSource: command.creationSource,
+        ...(command.scheduledTaskId === undefined
+          ? {}
+          : { scheduledTaskId: command.scheduledTaskId }),
+        ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
+        ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
+        ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
+        id: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
+        threadId: command.threadId,
+        runId,
+        nodeId: rootNodeId,
+        providerThreadId: providerThread.id,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: ordinal * 100,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "user_message",
+        messageId: command.messageId,
+        inputIntent: command.inputIntent ?? "turn_start",
+        text: dispatchText,
+        ...(command.context ? { context: command.context } : {}),
+        attachments: command.attachments,
+        ...(run.contextHandoffId === null
+          ? modelSwitchSince(
+              projection,
+              modelSelection,
+              // Side chats do not show the parent's runs.
+              sideChatFork ? undefined : sourceRun?.modelSelection,
+            )
+          : {}),
+      },
+      command.messageKind ?? "conversation",
+    );
     // A side chat's "Context from" divider already marks its copied context.
     const activeHandoff =
       (sideChatFork ? null : portableForkHandoff) ??
@@ -19907,6 +20267,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItemTypes: ["subagent"],
         },
       );
+      const verification =
+        options.task.role === "Reviewer"
+          ? (yield* projectionStore.getThreadRecords(parentThreadId, ["turnItems"], {
+              turnItemTypes: ["workflow_verification"],
+            })).turnItems.find(
+              (item) =>
+                item.type === "workflow_verification" &&
+                item.reviews.some((review) => review.reviewerThreadId === childThreadId),
+            )
+          : undefined;
+      if (verification?.type === "workflow_verification" && !verification.reviewOnly) return;
       const recordedTask = parentTask.subagents.find(
         (candidate) =>
           candidate.id === options.task.id &&
@@ -19995,6 +20366,56 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         settledAt !== null &&
         task.startedAt !== null &&
         DateTime.isLessThanOrEqualTo(settledAt, task.startedAt);
+      const pendingReview =
+        verification?.type === "workflow_verification"
+          ? verification.reviews.find((review) => review.reviewerThreadId === childThreadId)
+          : undefined;
+      const reviewResult =
+        pendingReview === undefined
+          ? undefined
+          : yield* collectReviewerResult({
+              pending: pendingReview,
+              runStatus: childRun.status,
+              text:
+                result.messageId === null && result.turnItemId === null ? undefined : result.text,
+            });
+      const taskStatus = reviewResult?.status === "failed" ? "failed" : terminalStatus;
+      const taskResult =
+        reviewResult === undefined
+          ? result.text
+          : (reviewResult.review?.summary ?? reviewResult.error);
+      const reviewItems: Array<Omit<OrchestrationV2DomainEvent, "id">> = [];
+      if (verification?.type === "workflow_verification" && reviewResult !== undefined) {
+        const reviews = verification.reviews.map((review) =>
+          review.reviewerThreadId === childThreadId ? reviewResult : review,
+        );
+        const running = reviews.some((review) => review.status === "running");
+        const failed = reviews.some((review) => review.status === "failed");
+        const approved = reviews.every((review) => review.review?.verdict === "approve");
+        reviewItems.push({
+          type: "turn-item.updated",
+          threadId: parentThreadId,
+          ...(verification.runId === null ? {} : { runId: verification.runId }),
+          occurredAt: now,
+          payload: {
+            ...verification,
+            reviews,
+            phase: running
+              ? "reviewing"
+              : failed
+                ? "needs_human"
+                : approved
+                  ? "approved"
+                  : "changes_requested",
+            status: running ? "running" : failed ? "failed" : "completed",
+            terminalReason: failed
+              ? "One or more reviewers failed. Open the reviewer for details or request another review."
+              : null,
+            completedAt: running ? null : now,
+            updatedAt: now,
+          },
+        });
+      }
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
         providerThreadId: childRun.providerThreadId,

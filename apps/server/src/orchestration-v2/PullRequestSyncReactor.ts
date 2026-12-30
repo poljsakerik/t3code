@@ -329,7 +329,9 @@ const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 type SnapshotFields = Omit<ThreadPullRequestSnapshot, "syncedAt">;
 
 interface LinkEntry {
-  readonly thread: ProjectionStore.ProjectionThreadPullRequests;
+  readonly thread: ProjectionStore.ProjectionThreadPullRequests & {
+    projectId: NonNullable<ProjectionStore.ProjectionThreadPullRequests["projectId"]>;
+  };
   readonly link: ThreadPullRequestLink;
 }
 
@@ -593,11 +595,12 @@ export const make = Effect.gen(function* () {
       members.add(groupKey);
     };
     for (const thread of threads) {
+      if (thread.projectId === null) continue;
       for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
         // Reads depend on the project's checkout and credentials, including their failures.
         const key = `${thread.projectId}\0${threadPullRequestKeyOf(link)}`;
         const entries = groups.get(key) ?? [];
-        entries.push({ thread, link });
+        entries.push({ thread: { ...thread, projectId: thread.projectId }, link });
         groups.set(key, entries);
         if (link.stack !== null) {
           indexStackGroup(thread.projectId, nativeStackKeyOf(link, link.stack), key);

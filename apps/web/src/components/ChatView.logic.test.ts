@@ -1,3 +1,4 @@
+import { shouldShowPlanFollowUpPrompt } from "./ChatView.logic";
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
@@ -1294,20 +1295,13 @@ describe("reconcileProjectedSubagent", () => {
 describe("shouldShowPlanFollowUpPrompt", () => {
   const base = {
     pendingUserInputCount: 0,
-    interactionMode: "plan" as const,
     latestTurnSettled: true,
     hasActionableProposedPlan: true,
     hasComposerAttachments: false,
   };
-
-  it.each([
-    { planModeEnabled: false, provider: { showInteractionModeToggle: true } },
-    { planModeEnabled: true, provider: { showInteractionModeToggle: false } },
-  ])("allows workflow plan actions when legacy plan controls are disabled: %j", (settings) => {
+  it("allows workflow plan actions without a plan mode toggle", () => {
     const plannedWorkflow = {
       ...base,
-      interactionMode: resolveComposerInteractionMode({ ...settings, interactionMode: "plan" })
-        .interactionMode,
       workflowStatus: "planned" as const,
     };
     expect(shouldShowPlanFollowUpPrompt(plannedWorkflow)).toBe(true);

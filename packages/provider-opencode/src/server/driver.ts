@@ -185,6 +185,7 @@ function selectOpenCodeRuntimeAdapter(input: {
   return {
     instanceId: input.v1.instanceId,
     driver: DRIVER_KIND,
+    workflowSkillIsolation: "native",
     preload: Effect.flatMap(input.probe.lastSuccess, (probed) =>
       Option.isSome(probed)
         ? ((probed.value.generation === "v2" ? input.v2 : input.v1).preload ?? Effect.void)
@@ -379,6 +380,7 @@ export const OpenCodeDriver: ProviderDriver<
     const openCodeV1Adapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
+      workflowSkillIsolation: "native",
       getCapabilities: () => Effect.succeed(OpenCodeProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./adapter.ts"),
@@ -419,6 +421,7 @@ export const OpenCodeDriver: ProviderDriver<
     const openCodeV2Adapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
+      workflowSkillIsolation: "native",
       getCapabilities: () => Effect.succeed(OpenCode2ProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./v2/adapter.ts"),

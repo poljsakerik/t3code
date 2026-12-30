@@ -1,10 +1,12 @@
 import type {
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
-  RunId,
+} from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type {
   ThreadWorkflowState,
   WorkflowReviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/verifiedWorkflow";
 
 export interface WorkflowVerificationState {
   readonly revision: number;

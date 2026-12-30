@@ -3809,6 +3809,41 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("limits OpenCode workflow reviewers to their assigned skills, including mentions", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const { thread } = yield* openResumed(
+        [
+          ...req("session.update", {
+            sessionID: SESSION,
+            permissions: [...t3Rules, rule("skill", "*", "deny"), rule("skill", "review", "allow")],
+          }),
+          ...req(
+            "skill.list",
+            { "location[directory]": WORK },
+            dirResp(
+              ["review", "deploy"].map((id) => ({
+                id,
+                name: id,
+                path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+                content: id,
+              })),
+            ),
+          ),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const text = "$review the $deploy automation";
+      const { terminal } = yield* thread.turn(text, {
+        runtimePolicy: { ...policy(), workflowSkillAllowlist: ["review"] },
+      });
+      assert.equal(terminal.status, "completed");
+      assert.deepInclude(prompts[0], { text, skills: [{ id: "review" }] });
+    }),
+  );
+
   it.effect("loads only the $skills the user's own message mentions", () =>
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];

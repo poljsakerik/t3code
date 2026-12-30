@@ -1,3 +1,4 @@
+import { requireProjectId } from "../project/requireProjectId.ts";
 import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -153,12 +154,13 @@ export interface ThreadLaunchInput {
   /** The thread whose agent asked for this launch. */
   readonly launchedFrom?: OrchestrationV2ThreadReference;
   /** The workflow run this thread is an agent step of. */
+  readonly workflowProfileId?: string;
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
 
 /** An agent conversation launch; the agent's saved definition supplies everything else. */
 export type AgentThreadLaunchInput = Omit<
-  typeof import("@t3tools/contracts").AgentConversationLaunchInput.Type,
+  typeof import("@t3tools/contracts/orchestrationV2").AgentConversationLaunchInput.Type,
   "creationSource"
 > & {
   readonly createdBy: OrchestrationV2Actor;
@@ -342,9 +344,15 @@ export class ThreadLaunchService extends Context.Service<
      * repository to check out; agents keep the not-a-repository error from `checkWorktreeBase`.
      */
     readonly resolveClientWorkspaceStrategy: (
-      input: Pick<OrchestrationV2ThreadLaunchInput, "projectId" | "workspaceStrategy"> &
+      input: Pick<
+        Extract<OrchestrationV2ThreadLaunchInput, { projectId: ProjectId }>,
+        "projectId" | "workspaceStrategy"
+      > &
         Partial<
-          Pick<OrchestrationV2ThreadLaunchInput, "commandId" | "reuseExistingThread" | "threadId">
+          Pick<
+            Extract<OrchestrationV2ThreadLaunchInput, { projectId: ProjectId }>,
+            "commandId" | "reuseExistingThread" | "threadId"
+          >
         >,
     ) => Effect.Effect<ThreadLaunchWorkspaceStrategy, ThreadLaunchBaseRefRequiredError>;
     readonly retryPreparation: (
@@ -1782,6 +1790,9 @@ const make = Effect.gen(function* () {
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
               ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
+              ...(input.workflowProfileId === undefined
+                ? {}
+                : { workflowProfileId: input.workflowProfileId }),
               ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,

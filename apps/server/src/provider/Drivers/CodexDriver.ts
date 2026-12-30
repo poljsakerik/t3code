@@ -304,6 +304,7 @@ export const CodexDriver: ProviderDriver<
       checksVersionAtHandshake: true,
       requiresInstallationWhileRunning: true,
       viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(login.changed)),
+      workflowSkillIsolation: "native",
       getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       hasNeedsOwnTurn: true,

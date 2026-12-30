@@ -682,15 +682,18 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.agentFeedback.mode),
             Effect.orElseSucceed(() => "off" as const),
           );
-      const mcpProjectFor = (settings: ServerSettingsValue, thread: OrchestrationV2AppThread) => ({
-        id: thread.projectId,
-        servers: new Set(
-          Object.entries(
-            settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {},
-          ).flatMap(([name, config]) => (config.transport ? [name] : [])),
-        ),
-        toolOverrides: thread.toolOverrides,
-      });
+      const mcpProjectFor = (settings: ServerSettingsValue, thread: OrchestrationV2AppThread) =>
+        thread.projectId === null
+          ? undefined
+          : {
+              id: thread.projectId,
+              servers: new Set(
+                Object.entries(
+                  settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {},
+                ).flatMap(([name, config]) => (config.transport ? [name] : [])),
+              ),
+              toolOverrides: thread.toolOverrides,
+            };
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -705,6 +708,13 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
+            if (thread.agent !== undefined || thread.projectId === null)
+              return {
+                mcpProject: undefined,
+                browser: false,
+                device: false,
+                tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+              };
             const mcp = {
               mcpProject: mcpProjectFor(settings, thread),
               tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
@@ -931,7 +941,13 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings.pipe(
               Effect.orElseSucceed(() => undefined),
             );
-            if (!mcpGatewayEnabled || settings === undefined) return session;
+            if (
+              !mcpGatewayEnabled ||
+              settings === undefined ||
+              thread.agent ||
+              thread.projectId === null
+            )
+              return session;
             const configured = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
             // Compare before shell expansion and OAuth routing so unchanged turns do neither.
             if (configured.fingerprint === fingerprint) return session;
@@ -964,6 +980,15 @@ export const layerWithOptions = (
         mcpPrepareLock.withLock(
           threadId,
           Effect.gen(function* () {
+            const thread = yield* projectionStore
+              .getThread(threadId)
+              .pipe(Effect.orElseSucceed(() => undefined));
+            // Agent conversations have only the MCPs in their frozen definition.
+            if (thread?.agent !== undefined || thread?.projectId === null) {
+              yield* clearMcpSession(threadId);
+              return { mcpCredentialId: undefined, issued: false };
+            }
+            const subagent = thread?.lineage.relationshipToParent === "subagent";
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
             const {
               mcpProject,
@@ -989,10 +1014,6 @@ export const layerWithOptions = (
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
-            const subagent = yield* projectionStore.getThread(threadId).pipe(
-              Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-              Effect.orElseSucceed(() => false),
-            );
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.

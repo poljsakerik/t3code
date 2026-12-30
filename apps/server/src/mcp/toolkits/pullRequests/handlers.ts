@@ -547,14 +547,20 @@ const make = Effect.gen(function* () {
       Effect.map(Option.fromNullishOr),
       Effect.mapError((cause) => new Failure({ cause })),
     );
-    if (Option.isNone(thread) || thread.value.deletedAt !== null) {
+    if (
+      Option.isNone(thread) ||
+      thread.value.projectId === null ||
+      thread.value.deletedAt !== null
+    ) {
       return yield* threadNotFound(engine, scope, threadId, `Thread ${threadId} was not found.`);
     }
-    return thread.value;
+    return { ...thread.value, projectId: thread.value.projectId };
   });
 
   const projectOf = (
-    thread: OrchestrationV2ThreadShell,
+    thread: OrchestrationV2ThreadShell & {
+      projectId: NonNullable<OrchestrationV2ThreadShell["projectId"]>;
+    },
     Failure:
       | typeof PullRequestLinkFailedError
       | typeof PullRequestUnlinkFailedError
@@ -567,7 +573,9 @@ const make = Effect.gen(function* () {
   // A multi-repository project's folder is usually not a repository itself, so the PR opens from
   // the one repository the thread works in there.
   const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
-    thread: OrchestrationV2ThreadShell,
+    thread: OrchestrationV2ThreadShell & {
+      projectId: NonNullable<OrchestrationV2ThreadShell["projectId"]>;
+    },
     project: OrchestrationProjectShell,
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
@@ -655,7 +663,7 @@ const make = Effect.gen(function* () {
       .listShells()
       .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
     const callerProject =
-      callerThread === undefined
+      callerThread?.projectId == null
         ? undefined
         : yield* pullRequests
             .addressedProject(callerThread.projectId)
@@ -823,7 +831,9 @@ const make = Effect.gen(function* () {
   });
 
   const branchTarget = (
-    thread: OrchestrationV2ThreadShell,
+    thread: OrchestrationV2ThreadShell & {
+      projectId: NonNullable<OrchestrationV2ThreadShell["projectId"]>;
+    },
     project: OrchestrationProjectShell | undefined,
   ) =>
     resolveBranchTarget(thread, project, (ref) =>
@@ -1114,7 +1124,9 @@ const make = Effect.gen(function* () {
   });
 
   const linkToThread = Effect.fn("PullRequestsToolkit.linkToThread")(function* (
-    thread: OrchestrationV2ThreadShell,
+    thread: OrchestrationV2ThreadShell & {
+      projectId: NonNullable<OrchestrationV2ThreadShell["projectId"]>;
+    },
     target: ResolvedTarget,
   ) {
     if (

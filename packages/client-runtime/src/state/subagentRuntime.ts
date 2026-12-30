@@ -309,7 +309,7 @@ export function projectedSubagentsToRuntime(
       id: subagent.id,
       kind: workflow === undefined ? "subagent" : "workflow",
       title: subagent.title ?? promptTitle(subagent.prompt),
-      role: null,
+      role: subagent.role ?? null,
       model: subagent.model,
       effort: null,
       status: subagent.status,

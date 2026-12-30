@@ -214,7 +214,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             // turn worktrees and project roots are already covered here.
             ...(sessionCwds.get(otherThread.id) ?? []).map((session) => session.cwd),
           ].filter((value): value is string => value !== null);
-          if (otherThread.worktreePath === null) {
+          if (otherThread.worktreePath === null && otherThread.projectId !== null) {
             let root = projectRoots.get(otherThread.projectId);
             if (root === undefined) {
               const project = yield* projects.get(otherThread.projectId, { includeDeleted: true });

@@ -594,7 +594,8 @@ function itemIsToolLike(item: OrchestrationV2TurnItem): boolean {
     item.type === "approval_request" ||
     item.type === "user_input_request" ||
     item.type === "dynamic_tool" ||
-    item.type === "subagent"
+    item.type === "subagent" ||
+    item.type === "workflow_verification"
   );
 }
 
@@ -607,7 +608,8 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "secret_request" ||
     item.type === "feedback_request" ||
     item.type === "handoff_request" ||
-    item.type === "link_request"
+    item.type === "link_request" ||
+    item.type === "workflow_verification"
   );
 }
 
@@ -617,6 +619,10 @@ function itemStatus(item: OrchestrationV2TurnItem): ThreadFeedActivity["status"]
     if (item.status === "failed")
       return item.failure.class === "usage_limit" ? "neutral" : "failure";
     return item.status === "completed" ? "success" : "neutral";
+  }
+  if (item.type === "workflow_verification") {
+    if (item.phase === "changes_requested" || item.phase === "needs_human") return "failure";
+    return item.phase === "approved" ? "success" : "neutral";
   }
   if (!itemIsToolLike(item)) return null;
   if (item.status === "failed") return "failure";
@@ -701,6 +707,8 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       return item.requestKind === "permission" ? "lock" : "message";
     case "user_input_request":
     case "user_message":
+    case "workflow_instruction":
+    case "workflow_candidate_message":
     case "assistant_message":
       return "message";
     case "dynamic_tool":
@@ -720,6 +728,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
         : "alert";
     case "checkpoint":
     case "proposed_plan":
+    case "workflow_verification":
     case "todo_list":
       return "check";
     case "compaction":
@@ -760,6 +769,29 @@ function itemSummary(
   if (item.type === "notification") return item.summary;
   if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
+  if (item.type === "workflow_verification") {
+    const revision = item.revision;
+    switch (item.phase) {
+      case "approved":
+        return item.reviewOnly
+          ? resolve(msg`Approved review round ${{ revision }}`)
+          : resolve(msg`Verified revision ${{ revision }}`);
+      case "changes_requested":
+        return item.reviewOnly
+          ? resolve(msg`Changes requested for review round ${{ revision }}`)
+          : resolve(msg`Changes requested for revision ${{ revision }}`);
+      case "needs_human":
+        return item.reviewOnly
+          ? resolve(msg`Review failed for review round ${{ revision }}`)
+          : resolve(msg`Needs help on revision ${{ revision }}`);
+      case "reviewing":
+        return item.reviewOnly
+          ? resolve(msg`Review round ${{ revision }} in progress`)
+          : resolve(msg`Reviewing revision ${{ revision }}`);
+      case "checking":
+        return resolve(msg`Checking revision ${{ revision }}`);
+    }
+  }
   if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
   const title =
     (item.type === "dynamic_tool"
@@ -839,6 +871,9 @@ function itemSummary(
       return resolve(msg("Plan updated"));
     case "user_message":
       return resolve(msg("User message"));
+    case "workflow_instruction":
+      return resolve(msg("User message"));
+    case "workflow_candidate_message":
     case "assistant_message":
       return resolve(msg("Assistant message"));
   }
@@ -907,8 +942,22 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
         msg`${{ completed: item.steps.filter((step) => step.status === "completed").length }}/${{ total: item.steps.length }} completed`,
       );
     case "user_message":
+    case "workflow_instruction":
+    case "workflow_candidate_message":
     case "assistant_message":
       return item.text || null;
+    case "workflow_verification": {
+      const passed = item.checks.filter((check) => check.passed).length;
+      const approved = item.reviews.filter((result) => result.review?.verdict === "approve").length;
+      const checks = item.configuredChecks.length;
+      const reviewers = item.reviewerLabels.length;
+      const counts = item.reviewOnly
+        ? resolve(msg`${{ approved }}/${{ reviewers }} approvals`)
+        : resolve(
+            msg`${{ passed }}/${{ checks }} checks · ${{ approved }}/${{ reviewers }} approvals`,
+          );
+      return item.terminalReason ? `${counts} · ${item.terminalReason}` : counts;
+    }
   }
 }
 
@@ -3702,6 +3751,8 @@ export function buildThreadFeed(
     const row: ThreadHistoryRow = visibleTurnItems[index]!;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
+    if (item.type === "workflow_instruction" || item.type === "workflow_candidate_message")
+      continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
     if (

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useMessages } from "gt-react-native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { summarizeThreadWorkflow } from "@t3tools/contracts/verifiedWorkflow";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type {
   EnvironmentThreadOutline,
@@ -72,6 +73,9 @@ function threadDetailToShell(projection: ThreadStructure | null) {
   return {
     id: thread.id,
     projectId: thread.projectId,
+    agent: thread.agent?.owner,
+    workflow: summarizeThreadWorkflow(thread.workflow),
+    workflowRun: thread.workflowRun,
     title: thread.title,
     providerInstanceId: thread.providerInstanceId,
     modelSelection: thread.modelSelection,

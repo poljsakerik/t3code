@@ -1,3 +1,4 @@
+import { AgentConversations, conversationModeAtom } from "../agents/AgentConversations";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { use, useEffect } from "react";
@@ -84,14 +85,13 @@ export function HomeRouteScreen() {
   useThreadListOnScreen(
     visible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
   );
+  const conversationMode = useAtomValue(conversationModeAtom);
   const threads = useLaunchingThreads(
     useAtomValueWhileVisible(
       searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
       visible,
     ),
   );
-  // Agent conversations have their own list behind the Agents tab.
-  const threads = allThreads.filter((thread) => thread.agent === undefined);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
@@ -211,13 +211,7 @@ export function HomeRouteScreen() {
     );
   }
 
-  if (conversationMode === "agents")
-    return (
-      <View className="flex-1 bg-screen">
-        <AgentModeTabs />
-        <AgentConversations />
-      </View>
-    );
+  if (conversationMode === "agents") return <AgentConversations />;
 
   return (
     <>

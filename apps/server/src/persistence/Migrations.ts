@@ -549,6 +549,7 @@ const migrationEntries = [
   ],
   [190, "LaunchNotices", () => import("./Migrations/190_LaunchNotices.ts")],
   [191, "SubagentThreadIndex", () => import("./Migrations/191_SubagentThreadIndex.ts")],
+  [192, "AgentConversations", () => import("./Migrations/192_AgentConversations.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -638,6 +639,10 @@ export function checkMigrationHistory(
   recorded: ReadonlyArray<MigrationRow>,
   throughId = BUILD_MIGRATION_HEAD,
 ) {
+  // The fork previously appended its migration at two ids since taken by upstream.
+  // Ignore only those named entries at preflight, then free the ids before migrating.
+  if (recorded.some(isRetiredAgentMigration))
+    recorded = recorded.filter((row) => !isRetiredAgentMigration(row));
   const unknown = recorded.findLast(
     ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
   );
@@ -685,7 +690,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return { latest: 0, preview: false };
+  if (tables.length === 0) return { latest: 0, preview: false, retiredAgentMigration: false };
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
@@ -705,7 +710,11 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  return {
+    latest: result.latest,
+    preview: result.preview,
+    retiredAgentMigration: recorded.some(isRetiredAgentMigration),
+  };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -731,23 +740,8 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
   );
 });
 
-/**
- * Fork builds recorded AgentConversations as migration 57, an id upstream later gave to
- * ScheduledTaskWebhooks. Forget that record so upstream's 57 onward run; migration 80 then
- * sees the nullable column and does nothing.
- */
-const reconcileForkAgentConversationsMigration = Effect.fn(
-  "reconcileForkAgentConversationsMigration",
-)(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const tables = yield* sql`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
-  `;
-  if (tables.length === 0) return;
-  yield* sql`
-    DELETE FROM effect_sql_migrations WHERE migration_id = 57 AND name = 'AgentConversations'
-  `;
-});
+const isRetiredAgentMigration = ({ id, name }: MigrationRow) =>
+  (id === 57 || id === 80) && name === "AgentConversations";
 
 const run = Migrator.make({});
 
@@ -759,7 +753,15 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const {
+    latest: latestRecordedId,
+    preview,
+    retiredAgentMigration,
+  } = yield* checkMigrations(toMigrationInclusive);
+  if (retiredAgentMigration) {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id IN (57, 80) AND name = 'AgentConversations'`;
+  }
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);

@@ -235,6 +235,89 @@ describe("CodexAdapter assistant message streaming", () => {
   );
 });
 
+describe("CodexAdapter agent conversations", () => {
+  it("builds an exclusive per-thread Codex reviewer skill configuration", () => {
+    assert.deepEqual(
+      CodexAdapter.codexWorkflowSkillConfig(
+        ["review"],
+        [
+          { name: "review", path: "/skills/review/SKILL.md" },
+          { name: "deploy", path: "/skills/deploy/SKILL.md" },
+        ],
+      ),
+      {
+        skills: {
+          config: [
+            { path: "/skills/review", enabled: true },
+            { path: "/skills/deploy", enabled: false },
+          ],
+        },
+      },
+    );
+    assert.throws(
+      () => CodexAdapter.codexWorkflowSkillConfig(["missing"], []),
+      /Assigned Codex skills are unavailable/,
+    );
+  });
+
+  it.effect("keeps detached turns on their named permission profile and frozen instructions", () =>
+    Effect.gen(function* () {
+      const params = yield* CodexAdapter.buildCodexTurnStartParams({
+        nativeThreadId: "agent-conversation",
+        codexInput: [],
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimePolicy: {
+          cwd: "/managed/conversation",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          approvalPolicy: "on-request",
+          detachedConversation: true,
+          agentInstructions: "Write clearly.",
+        },
+        hasT3Mcp: true,
+      });
+      assert.isUndefined(params.sandboxPolicy);
+      assert.isUndefined(params.additionalContext);
+      assert.equal(params.approvalPolicy, "on-request");
+      assert.equal(params.collaborationMode?.settings.developer_instructions, "Write clearly.");
+    }),
+  );
+
+  it("enables only authored MCPs over detached Codex integration exclusions", () => {
+    const result = CodexAdapter.codexThreadRuntimeParams({
+      threadId: ThreadId.make("mcp-conversation"),
+      mcpSession: undefined,
+      backgroundCompaction: false,
+      lateBackgroundCompaction: false,
+      mcpToolRefresh: false,
+      runtimePolicy: {
+        cwd: "/managed/conversation",
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        detachedConversation: true,
+        agentMcpConnections: {
+          docs: {
+            url: "https://docs.example/mcp",
+            description: "Docs",
+            headers: { Authorization: "Bearer test" },
+          },
+        },
+      },
+      extraConfig: {
+        mcp_servers: { unrelated: { enabled: false }, docs: { enabled: false } },
+      },
+    });
+    assert.deepEqual(result.config.mcp_servers, {
+      unrelated: { enabled: false },
+      docs: {
+        enabled: true,
+        url: "https://docs.example/mcp",
+        http_headers: { Authorization: "Bearer test" },
+      },
+    });
+  });
+});
+
 describe("CodexAdapter runtime policy", () => {
   it.effect.each([false, true])(
     "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
@@ -800,6 +883,87 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
 });
 
 describe("CodexAdapter session lifecycle & initialize", () => {
+  it.effect("loads the agent's exclusive skill set and MCPs into its private Codex thread", () =>
+    Effect.gen(function* () {
+      const cwd = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "codex-agent-conversation-",
+      });
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-agent-conversation",
+        runtimePolicy: {
+          cwd,
+          runtimeMode: "approval-required",
+          approvalPolicy: "on-request",
+          detachedConversation: true,
+          agentInstructions: "Write clearly.",
+          workflowSkillAllowlist: ["writing"],
+          agentMcpConnections: { docs: { url: "https://docs.example/mcp", description: "Docs" } },
+        },
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            switch (method) {
+              case "permissionProfile/list":
+                return Effect.succeed({ data: [{ id: "t3-agent-conversation", allowed: true }] });
+              case "config/read":
+                return Effect.succeed({
+                  config: {
+                    mcp_servers: { unrelated: { command: "unrelated" } },
+                    plugins: { other: { enabled: true } },
+                  },
+                  origins: {},
+                });
+              case "plugin/installed":
+                return Effect.succeed({ marketplaces: [] });
+              case "skills/list":
+                return Effect.succeed({
+                  data: [
+                    {
+                      cwd,
+                      errors: [],
+                      skills: ["writing", "deploy"].map((name) => ({
+                        name,
+                        description: name,
+                        enabled: true,
+                        path: `/skills/${name}/SKILL.md`,
+                        scope: "user",
+                      })),
+                    },
+                  ],
+                });
+              default:
+                return fallback();
+            }
+          },
+        },
+      });
+      const { terminal } = yield* thread.turn("Write an introduction.");
+      assert.equal(terminal.status, "completed");
+      const start = controller.requests().find((r) => r.method === "thread/start")?.params as {
+        readonly config: Record<string, unknown>;
+      };
+      assert.equal(start.config.default_permissions, "t3-agent-conversation");
+      assert.deepEqual(start.config.skills, {
+        config: [
+          { path: "/skills/writing", enabled: true },
+          { path: "/skills/deploy", enabled: false },
+        ],
+      });
+      assert.deepEqual(start.config.mcp_servers, {
+        unrelated: { enabled: false },
+        docs: { enabled: true, url: "https://docs.example/mcp" },
+      });
+      assert.deepEqual(start.config.plugins, { other: { enabled: false } });
+      const turn = controller.requests().find((r) => r.method === "turn/start")?.params as {
+        readonly sandboxPolicy?: unknown;
+        readonly collaborationMode?: {
+          readonly settings?: { readonly developer_instructions?: string };
+        };
+      };
+      assert.isUndefined(turn.sandboxPolicy);
+      assert.equal(turn.collaborationMode?.settings?.developer_instructions, "Write clearly.");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {
       const workers = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1217,6 +1381,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       yield* original.respond({ requestId: request.id, decision: "acceptAlways" });
       yield* original.awaitTerminal();
 
+      assert.isNotNull(first.thread.appThread.projectId);
       const saved = {
         projectId: first.thread.appThread.projectId,
         instanceId: CODEX_DEFAULT_INSTANCE_ID,

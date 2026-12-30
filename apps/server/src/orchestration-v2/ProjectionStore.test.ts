@@ -4993,6 +4993,76 @@ it.effect("changes a tool's active status without rewriting its position indexes
 );
 
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
+  it.effect("projects a running manual review as a reviewing shell workflow", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("manual-review-shell");
+      const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const review = {
+        id: TurnItemId.make("manual-review-shell:review"),
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "running" as const,
+        title: "Agent review",
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "workflow_verification" as const,
+        reviewOnly: true,
+        profileId: "standalone-review",
+        profileName: "Agent review",
+        revision: 1,
+        phase: "reviewing" as const,
+        configuredChecks: [],
+        checks: [],
+        reviewerLabels: [],
+        reviews: [],
+        terminalReason: null,
+      };
+      const assertWorkflowStatus = Effect.fnUntraced(function* (status: "reviewing" | null) {
+        const memoryShell = ProjectionStore.threadShellFromProjection(
+          yield* store.getThreadProjection(threadId),
+        );
+        const sqlShell = (yield* store.getShellSnapshot()).threads.find(
+          (row) => row.id === threadId,
+        )!;
+        for (const shell of [memoryShell, sqlShell]) {
+          assert.equal(shell.workflow?.status ?? null, status);
+        }
+      });
+      yield* store.apply({
+        id: EventId.make("event:manual-review-shell:completed"),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...run, status: "completed" },
+      });
+      yield* store.apply({
+        id: EventId.make("event:manual-review-shell:running"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: review,
+      });
+      yield* assertWorkflowStatus("reviewing");
+      yield* store.apply({
+        id: EventId.make("event:manual-review-shell:approved"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...review, status: "completed", phase: "approved", completedAt: now },
+      });
+      yield* assertWorkflowStatus(null);
+    }),
+  );
+
   // regression: #25157 streamed payloads are not re-parsed to read their indexed timestamps
   it.effect.each([8, 128])("indexes late IDs on %i KiB streams without parsing JSON", (size) =>
     Effect.gen(function* () {

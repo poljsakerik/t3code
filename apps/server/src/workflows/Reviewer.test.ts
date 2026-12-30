@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId, type WorkflowReviewResult } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type WorkflowReviewResult } from "@t3tools/contracts/verifiedWorkflow";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { collectReviewerResult } from "./Reviewer.ts";

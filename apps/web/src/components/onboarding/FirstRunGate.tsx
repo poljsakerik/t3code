@@ -82,6 +82,7 @@ const soleThreadAtom = Atom.make((get): SoleFirstRunThread | null => {
   const threads = get(environmentThreadShells.threadShellsAtom);
   if (threads.length !== 1) return null;
   const thread = threads[0]!;
+  if (thread.projectId === null) return null;
   return {
     id: thread.id,
     projectId: thread.projectId,

@@ -1,12 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as NodeOS from "node:os";
-import { afterEach, beforeEach, vi } from "vite-plus/test";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { ServerConfig, layerTest as serverConfigLayerTest } from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -14,34 +14,24 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { WorkflowConfigService, layer } from "./WorkflowConfigService.ts";
 
-vi.mock("node:os", async (importOriginal) => {
-  const os = await importOriginal<typeof NodeOS>();
-  return { ...os, homedir: vi.fn(os.homedir) };
+const testHome = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-home-" });
 });
 
-let globalHome: string;
-beforeEach(() =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    globalHome = yield* fs.makeTempDirectory({ prefix: "t3-workflow-home-" });
-    vi.mocked(NodeOS.homedir).mockReturnValue(globalHome);
-  }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise),
-);
-afterEach(() =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    vi.mocked(NodeOS.homedir).mockReset();
-    yield* fs.remove(globalHome, { recursive: true, force: true });
-  }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise),
-);
-
-const projectRepositoryLayer = Layer.mock(ProjectStore.ProjectStoreV2)({
+const projectRepositoryLayer = Layer.succeed(ProjectStore.ProjectStoreV2, {
+  apply: () => Effect.die("Unexpected project change"),
+  findActiveByWorkspaceRoot: () => Effect.succeedNone,
+  getShell: () => Effect.succeedNone,
+  listShells: () => Effect.succeed([]),
   get: (projectId) =>
     Effect.succeedSome({
       projectId,
       title: "Test project",
       workspaceRoot: projectId,
       defaultModelSelection: null,
+      hasCustomTitle: false,
+      trackedFolders: [],
       defaultThreadEnvMode: null,
       autoPull: false,
       faviconPath: null,
@@ -106,6 +96,7 @@ const reusableProfile = (reviewers = ["reviewer"]) =>
 it.layer(testLayer)("WorkflowConfigService", (it) => {
   it.effect("reuses global agents across projects and mixes them with project agents", () =>
     Effect.gen(function* () {
+      const globalHome = yield* HostProcess.HomeDirectory;
       const fs = yield* FileSystem.FileSystem;
       const config = yield* ServerConfig;
       const workflows = yield* WorkflowConfigService;
@@ -139,12 +130,13 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
           `${globalRoot}/.t3/agents/reviewer/skills/checklist`,
         );
       }
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 
   describe.each(["reviewer", ".t3/agents/reviewer"])("%s", (reference) => {
     it.effect(`prefers the project agent over the global agent: ${reference}`, () =>
       Effect.gen(function* () {
+        const globalHome = yield* HostProcess.HomeDirectory;
         const fs = yield* FileSystem.FileSystem;
         const workflows = yield* WorkflowConfigService;
         const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workspace-" });
@@ -162,13 +154,14 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
           profileId: "reusable",
         });
         assert.equal(profile.reviewers[0]?.instructions, "Local instructions.");
-      }).pipe(Effect.scoped),
+      }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
     );
   });
 
   describe.each(["project", "global"])("%s", (scope) => {
     it.effect(`reports duplicate names within the ${scope} catalog`, () =>
       Effect.gen(function* () {
+        const globalHome = yield* HostProcess.HomeDirectory;
         const fs = yield* FileSystem.FileSystem;
         const workflows = yield* WorkflowConfigService;
         const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workspace-" });
@@ -192,12 +185,13 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
         const realRoot = yield* fs.realPath(root);
         assert.include(error.detail, `${realRoot}/.t3/agents/reviewer`);
         assert.include(error.detail, `${realRoot}/.t3/agents/reviewer/subagents/reviewer`);
-      }).pipe(Effect.scoped),
+      }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
     );
   });
 
   it.effect("does not count the home catalog twice when the project aliases home", () =>
     Effect.gen(function* () {
+      const globalHome = yield* HostProcess.HomeDirectory;
       const fs = yield* FileSystem.FileSystem;
       const workflows = yield* WorkflowConfigService;
       const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workspace-" });
@@ -214,7 +208,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
         profileId: "reusable",
       });
       assert.equal(profile.reviewers[0]?.instructions, "Shared instructions.");
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 
   it.effect("reports an agent missing from both catalogs", () =>
@@ -230,7 +224,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
         })
         .pipe(Effect.flip);
       assert.include(error.detail, "planner was not found in the project or global");
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 
   it.effect(
@@ -264,7 +258,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
           ))
             assert.notInclude(agent.instructions, `${other} skill content.`);
         }
-      }).pipe(Effect.scoped),
+      }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 
   it.effect("resolves a YAML profile from Eve-style project agent folders", () =>
@@ -319,7 +313,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
       });
       assert.equal(resolved.profile.checks[0]?.timeoutMs, 600_000);
       assert.equal(resolved.profile.limits.maxRevisionCycles, 3);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 
   it.effect("rejects authored Eve tools instead of bypassing the provider harness", () =>
@@ -358,7 +352,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
       if (result._tag === "Failure") {
         assert.match(result.failure.detail, /cannot run through the T3 provider harness/);
       }
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 
   it.effect("rejects skill assignments on non-reviewer agents", () =>
@@ -396,7 +390,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
       if (result._tag === "Failure") {
         assert.match(result.failure.detail, /only reviewers support skill allowlists/);
       }
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 
   it.effect("rejects duplicate reviewer ids", () =>
@@ -427,7 +421,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
       if (result._tag === "Failure") {
         assert.match(result.failure.detail, /unique/);
       }
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 });
 
@@ -498,6 +492,6 @@ it.layer(Layer.fresh(testLayer))("workflow profile discovery", (it) => {
       if (result._tag === "Failure") {
         assert.equal(result.failure.path, path.join(repositoryProfiles, "broken.yaml"));
       }
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 });

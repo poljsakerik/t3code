@@ -354,6 +354,7 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
     const adapter = yield* makeLazyProviderAdapter({
       instanceId: INSTANCE_ID,
       driver: DRIVER,
+      workflowSkillIsolation: "native",
       hasReadSteers: true,
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => Promise.resolve(),
@@ -372,6 +373,7 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
     });
 
     assert.strictEqual(loadAttempts, 0);
+    assert.strictEqual(adapter.workflowSkillIsolation, "native");
     // A restarted server asks before any session has loaded the adapter.
     const messageId = MessageId.make("steer");
     assert.deepStrictEqual(

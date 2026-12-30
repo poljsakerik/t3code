@@ -1,5 +1,6 @@
 import { resolveAttachmentPath } from "../attachmentStore.ts";
-import { AgentDefinitionError, type ChatAttachment } from "@t3tools/contracts";
+import { AgentDefinitionError } from "@t3tools/contracts/agentDefinitions";
+import { type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

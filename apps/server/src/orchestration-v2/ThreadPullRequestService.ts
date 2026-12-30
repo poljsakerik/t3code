@@ -300,11 +300,12 @@ export const make = Effect.gen(function* () {
     const projectShells =
       request.threadId === null
         ? yield* projectStore.listShells()
-        : requested?.archivedAt === null
+        : requested?.archivedAt === null && requested.projectId !== null
           ? yield* projectStore.listShells({ projectIds: [requested.projectId] })
           : [];
     const projects = new Map(projectShells.map((project) => [project.id, project]));
-    const turnProject = requested && projects.get(requested.projectId);
+    const turnProject =
+      requested?.projectId == null ? undefined : projects.get(requested.projectId);
     if (
       requested !== undefined &&
       turnProject !== undefined &&
@@ -347,6 +348,7 @@ export const make = Effect.gen(function* () {
       threads,
       (thread) =>
         Effect.gen(function* () {
+          if (thread.projectId === null) return;
           const project = projects.get(thread.projectId);
           const cwd =
             thread.worktreePath !== null &&
@@ -569,7 +571,7 @@ export const make = Effect.gen(function* () {
     );
 
     const requestedProject =
-      requested === undefined ? undefined : projects.get(requested.projectId);
+      requested?.projectId == null ? undefined : projects.get(requested.projectId);
     if (requested !== undefined && requestedProject !== undefined) {
       yield* linkRepositoryPullRequests(requested, requestedProject, request.refresh).pipe(
         Effect.catchCauseIf(

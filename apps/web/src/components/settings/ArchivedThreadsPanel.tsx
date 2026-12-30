@@ -150,8 +150,11 @@ export function ArchivedThreadsPanel() {
     );
     const threads = archivedSnapshots.flatMap(({ environmentId, snapshot }) =>
       snapshot.threads.flatMap((thread) => {
-        const project = projectsByEnvironmentAndId.get(`${environmentId}:${thread.projectId}`);
-        if (!project) return [];
+        const project =
+          thread.projectId === null
+            ? null
+            : projectsByEnvironmentAndId.get(`${environmentId}:${thread.projectId}`);
+        if (!project && !thread.agent) return [];
         return [
           {
             ...presentThreadShell(environmentId, thread),
@@ -199,6 +202,23 @@ export function ArchivedThreadsPanel() {
         }
       }
     }
+    // Agent conversations have no project; group them by the agent they talk to.
+    for (const thread of threads) {
+      if (!thread.agent || thread.archivedAt === null) continue;
+      if (
+        selectedProjectKeys !== null &&
+        !selectedProjectKeys.has(`${thread.environmentId}:${thread.agent.sourceProjectId}`)
+      )
+        continue;
+      const key = JSON.stringify([
+        thread.environmentId,
+        thread.agent.sourceProjectId,
+        thread.agent.agentId,
+      ]);
+      const group = groups.get(key);
+      if (group) group.threads.push(thread);
+      else groups.set(key, { project: null, title: thread.agent.name, threads: [thread] });
+    }
     const sortedGroups = [];
     for (const [key, group] of groups) {
       sortedGroups.push({
@@ -229,8 +249,8 @@ export function ArchivedThreadsPanel() {
           threads = [];
           for (const thread of group.threads) {
             if (
-              matches(thread.project.title) ||
-              matches(thread.project.searchPath) ||
+              (thread.project &&
+                (matches(thread.project.title) || matches(thread.project.searchPath))) ||
               (hasMultipleEnvironments && matches(thread.environmentLabel))
             ) {
               strong = true;
@@ -497,7 +517,11 @@ export function ArchivedThreadsPanel() {
             </div>
           ) : (
             filteredGroups.map(({ key, project, title, firstRow, threads: projectThreads }) => (
-              <SettingsSection key={key} title={title} icon={<ProjectFavicon project={project} />}>
+              <SettingsSection
+                key={key}
+                title={title}
+                icon={project ? <ProjectFavicon project={project} /> : undefined}
+              >
                 {Array.from(
                   { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
                   (_, chunkIndex) => {

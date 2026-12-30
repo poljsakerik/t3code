@@ -10,6 +10,7 @@ import {
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
 import {
+  type EnvironmentThreadShell,
   createAppReturningAtom,
   createShownConnectionPhaseAtom,
   createSteadyShellAtoms,
@@ -145,9 +146,16 @@ const steadyNavigationShells = createEnvironmentThreadShellAtoms({
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
-export const steadyNavigationThreadShellsAtom = steadyNavigationShells.navigationThreadShellsAtom;
+// Code lists and their search, reorder and empty states exclude the conversations on Agents.
+const codeThreads = Atom.map(
+  (threads: ReadonlyArray<EnvironmentThreadShell>): ReadonlyArray<EnvironmentThreadShell> =>
+    threads.filter((thread) => thread.projectId !== null),
+);
+export const steadyNavigationThreadShellsAtom =
+  steadyNavigationShells.navigationThreadShellsAtom.pipe(codeThreads);
 /** Search lists read the live rows, so a match that arrives while searching shows. */
-export const searchThreadShellsAtom = environmentThreadShells.liveNavigationThreadShellsAtom;
+export const searchThreadShellsAtom =
+  environmentThreadShells.liveNavigationThreadShellsAtom.pipe(codeThreads);
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

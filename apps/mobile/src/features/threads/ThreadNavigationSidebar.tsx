@@ -1,3 +1,8 @@
+import {
+  AgentConversations,
+  AgentModeTabs,
+  conversationModeAtom,
+} from "../agents/AgentConversations";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -184,6 +189,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const workspace = useWorkspaceTabControls();
   const listRef = useRef<LegendListRef>(null);
   const projects = useProjects();
+  const conversationMode = useAtomValue(conversationModeAtom);
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const searching = props.searchQuery.trim().length > 0;
   // The workspace keeps a hidden sidebar mounted. Search results read live rows, so the held
@@ -892,6 +898,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     />
   );
 
+  if (conversationMode === "agents") return <AgentConversations />;
+
   if (Platform.OS === "ios") {
     return (
       <>
@@ -933,6 +941,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={<AgentModeTabs />}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -965,7 +974,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         }}
       >
         {listItems.length === 0 ? (
-          <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          <>
+            <AgentModeTabs />
+            <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          </>
         ) : (
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
@@ -997,6 +1009,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={<AgentModeTabs />}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>

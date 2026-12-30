@@ -369,8 +369,10 @@ const handlers = {
             platform: target.platform,
           },
           { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
+          { queue: true },
         )
         .pipe(
+          Effect.catchTags({ DeviceBusyError: withHolderTitle }),
           Effect.mapError((error) =>
             error._tag === "DeviceOperationError" && error.operation === "list"
               ? new DeviceToolUnavailableError({

@@ -271,6 +271,7 @@ const NEWEST_SETTLED_KEPT = 25;
 function newestSettledCutMs(rows: ReadonlyArray<ShellTrimRow>): number | undefined {
   const settledTimes = rows
     .flatMap((row) =>
+      row.projectId !== null &&
       isListedThreadLineage(row.lineage) &&
       row.settledOverride === "settled" &&
       row.settledAt !== null
@@ -297,6 +298,7 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const nestedSubagentAncestorIds = new Set<string>();
   for (const row of rows) {
     if (
+      row.projectId !== null &&
       olderSettledBeforeMs !== undefined &&
       isOlderSettledThreadShell(row, olderSettledBeforeMs)
     ) {

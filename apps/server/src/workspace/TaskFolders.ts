@@ -1761,7 +1761,7 @@ const make = Effect.gen(function* () {
       .getThreadShell(input.threadId)
       .pipe(Effect.mapError(fail("add-repository", "Could not read the thread")));
     if (
-      thread === null ||
+      thread?.projectId == null ||
       thread.deletedAt !== null ||
       thread.worktreePath === null ||
       thread.branch === null

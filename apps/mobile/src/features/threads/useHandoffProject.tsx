@@ -32,7 +32,9 @@ export function useHandoffProject(
   const navigation = useNavigation();
   const thread = useThreadShell(threadRef);
   const source = useProject(
-    thread ? { environmentId: threadRef.environmentId, projectId: thread.projectId } : null,
+    thread?.projectId
+      ? { environmentId: threadRef.environmentId, projectId: thread.projectId }
+      : null,
   );
   const projects = useProjects();
   const mayClone = useEnvironmentScope(targetId ?? null, AuthSourceControlWriteScope);

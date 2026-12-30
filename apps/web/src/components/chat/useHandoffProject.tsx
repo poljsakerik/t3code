@@ -21,7 +21,9 @@ export function useHandoffProject(
   const gt = useGT();
   const workspace = useThreadWorkspace(threadRef);
   const source = useProject(
-    workspace ? { environmentId: threadRef.environmentId, projectId: workspace.projectId } : null,
+    workspace?.projectId != null
+      ? { environmentId: threadRef.environmentId, projectId: workspace.projectId }
+      : null,
   );
   const projects = useProjects();
   const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));

@@ -1,9 +1,9 @@
+import { mSource, msg, type M } from "gt-i18n";
 import type {
   AgentConversationOwner,
   AgentDefinitionsListResult,
-  EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentDefinitions";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 
 export function buildAgentConversationData<
@@ -40,14 +40,16 @@ export function buildAgentConversationScopes({
   projects,
   threads,
   archivedThreads,
+  resolve = mSource,
 }: {
+  resolve?: M;
   environmentId: EnvironmentId;
   projects: ReadonlyArray<Pick<EnvironmentProject, "environmentId" | "id" | "title">>;
   threads: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "agent">>;
   archivedThreads: ReadonlyArray<Pick<EnvironmentThreadShell, "agent">>;
 }) {
   const scopes = new Map<ProjectId | null, { label: string; available: boolean }>([
-    [null, { label: "Global", available: true }],
+    [null, { label: resolve(msg`Global`), available: true }],
   ]);
   for (const project of projects)
     if (project.environmentId === environmentId)
@@ -57,6 +59,9 @@ export function buildAgentConversationScopes({
     ...archivedThreads,
   ])
     if (thread.agent && !scopes.has(thread.agent.sourceProjectId))
-      scopes.set(thread.agent.sourceProjectId, { label: "Removed project", available: false });
+      scopes.set(thread.agent.sourceProjectId, {
+        label: resolve(msg`Removed project`),
+        available: false,
+      });
   return scopes;
 }

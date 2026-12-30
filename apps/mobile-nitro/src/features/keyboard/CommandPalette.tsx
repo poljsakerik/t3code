@@ -556,7 +556,7 @@ function OpenCommandPaletteContent() {
     const projectByKey = new Map(
       projects.map((project) => [scopedKey(project.environmentId, project.id), project] as const),
     );
-    const activeProject = activeThread
+    const activeProject = activeThread?.projectId
       ? (projectByKey.get(scopedKey(activeThread.environmentId, activeThread.projectId)) ?? null)
       : null;
 
@@ -640,7 +640,10 @@ function OpenCommandPaletteContent() {
       });
 
     const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
-      const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
+      const project =
+        thread.projectId === null
+          ? undefined
+          : projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
       const environment =
         labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
       return {

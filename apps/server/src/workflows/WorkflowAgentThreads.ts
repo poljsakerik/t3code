@@ -121,11 +121,15 @@ const make = Effect.gen(function* () {
   const noteLinked = (threadId: ThreadId, sinceMillis: number | undefined) =>
     threads.getThreadShell(threadId).pipe(
       Effect.flatMap((shell) =>
-        shell === null
+        shell?.projectId == null
           ? Effect.void
-          : Effect.forEach(linkedPullRequestReferences(shell, sinceMillis), noteReference, {
-              discard: true,
-            }),
+          : Effect.forEach(
+              linkedPullRequestReferences({ ...shell, projectId: shell.projectId }, sinceMillis),
+              noteReference,
+              {
+                discard: true,
+              },
+            ),
       ),
       Effect.ignore,
     );
@@ -202,7 +206,7 @@ const make = Effect.gen(function* () {
         const shell = yield* threads
           .getThreadShell(threadId)
           .pipe(Effect.mapError(failed("Could not read the thread to continue")));
-        if (shell === null || shell.deletedAt !== null) {
+        if (shell?.projectId == null || shell.deletedAt !== null) {
           return yield* new WorkflowAgentError({
             reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
           });
@@ -297,7 +301,7 @@ const make = Effect.gen(function* () {
       const shell = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(failed("Could not read the thread")));
-      if (shell === null) {
+      if (shell?.projectId == null) {
         return yield* new WorkflowAgentError({
           reason: `Thread ${turn.threadId} no longer exists.`,
         });
@@ -401,7 +405,7 @@ const make = Effect.gen(function* () {
       const shell = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(failed("Could not read the thread")));
-      if (shell === null) return "ended" as const;
+      if (shell?.projectId == null) return "ended" as const;
       const stopped = yield* threads
         .interruptThread({
           projectId: shell.projectId,

@@ -94,6 +94,10 @@ const make = Effect.gen(function* () {
         () => new ThreadWorkspaceError({ reason: "Thread not found." }),
       ),
     );
+    if (thread.projectId === null)
+      return yield* new ThreadWorkspaceError({
+        reason: "Agent conversations cannot change projects.",
+      });
     if (thread.lineage.sideChat) {
       return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
     }
@@ -124,7 +128,10 @@ const make = Effect.gen(function* () {
     if (isScratch) moveSet.set(thread.id, thread);
     for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
       if (candidate.lineage.sideChat) continue;
-      if (yield* managedFolders.isScratchProject(candidate.projectId)) {
+      if (
+        candidate.projectId !== null &&
+        (yield* managedFolders.isScratchProject(candidate.projectId))
+      ) {
         moveSet.set(candidate.id, candidate);
       }
     }
@@ -199,6 +206,7 @@ const make = Effect.gen(function* () {
         return yield* new ThreadWorkspaceError({ reason: "Thread is unavailable." });
       }
       if (
+        thread.projectId === null ||
         thread.lineage.relationshipToParent === "subagent" ||
         thread.handoff?.state === "pending" ||
         thread.handoff?.state === "departing" ||
@@ -366,6 +374,7 @@ const make = Effect.gen(function* () {
             Effect.mapError(fail("Could not create a No project folder.")),
           );
       }
+      const expectedProjectId = thread.projectId;
       const commandId = CommandId.make(`thread-workspace-move:${yield* randomId}`);
       yield* Effect.uninterruptible(
         Effect.gen(function* () {
@@ -376,7 +385,7 @@ const make = Effect.gen(function* () {
               threadId,
               projectId,
               worktreePath,
-              expectedProjectId: thread.projectId,
+              expectedProjectId,
               expectedWorktreePath: thread.worktreePath,
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));

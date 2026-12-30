@@ -95,6 +95,45 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
 }
 
 describe("v2 thread shell lists", () => {
+  it("preserves agent ownership across environments without putting conversations in project lists", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const owner = { agentId: ".t3/agents/writer", sourceProjectId: otherProjectId, name: "Writer" };
+    const conversation = {
+      ...v2ThreadShell,
+      id: ThreadId.make("conversation"),
+      projectId: null,
+      agent: owner,
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [v2ThreadShell, conversation],
+    });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [conversation],
+    });
+    const dispose = registry.mount(threads.threadShellsAtom);
+    expect(
+      registry
+        .get(threads.threadShellsAtom)
+        .filter((thread) => thread.agent)
+        .map((thread) => thread.environmentId),
+    ).toEqual([environmentId, remoteEnvironmentId]);
+    expect(
+      registry.get(threads.threadShellAtom({ environmentId, threadId: conversation.id }))?.agent,
+    ).toEqual(owner);
+    expect(
+      [...registry.get(threads.environmentThreadRefsByProjectAtom(environmentId)).values()]
+        .flat()
+        .map((ref) => ref.threadId),
+    ).toEqual([v2ThreadShell.id]);
+    expect(registry.get(threads.environmentThreadRefsByProjectAtom(remoteEnvironmentId)).size).toBe(
+      0,
+    );
+    dispose();
+    registry.dispose();
+  });
+
   it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {
     const { registry, threads, snapshotAtom, threadGroupsEnabledAtom } = makeHarness([
       environmentId,
@@ -230,7 +269,7 @@ describe("v2 thread shell lists", () => {
         ...get(threads.quietThreadShellsAtom),
         ...get(threads.navigationThreadShellsAtom),
         ...get(
-          threads.threadShellsForProjectRefsAtom([{ environmentId, projectId: raw.projectId }]),
+          threads.threadShellsForProjectRefsAtom([{ environmentId, projectId: raw.projectId! }]),
         ),
       ].filter((thread) => thread?.environmentId === environmentId && thread.id === raw.id),
     );

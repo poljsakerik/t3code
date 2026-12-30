@@ -113,7 +113,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
 
 export function useOpenPullRequest(options?: {
   readonly replace?: boolean;
-  readonly context?: PullRequestContext;
+  readonly context?: { readonly environmentId: string; readonly projectId: string | null };
 }) {
   const route = useRoute();
   const routeContext = route.params as

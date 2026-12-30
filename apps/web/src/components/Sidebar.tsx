@@ -1260,10 +1260,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const allThreads = useQuietThreadShells(isSearchingThreads);
-  const threads =
-    excludedEnvironmentIds.size === 0
-      ? allThreads
-      : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
+  const threads = allThreads.filter(
+    (
+      thread,
+    ): thread is EnvironmentThreadShell & {
+      projectId: NonNullable<EnvironmentThreadShell["projectId"]>;
+    } => thread.projectId !== null && !excludedEnvironmentIds.has(thread.environmentId),
+  );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1591,6 +1594,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ? filterSearchableThreads(searchableThreads)
     : searchableThreads;
   const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
+    if (thread.projectId === null) return thread.agent?.name ?? null;
     const key = `${thread.environmentId}:${thread.projectId}` as const;
     const project = projectByKey.get(key);
     return project && !project.isScratch
@@ -1998,7 +2002,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
       });
       if (nextRef) navigateToThread(nextRef);
-      else if (shell) {
+      else if (shell && shell.projectId !== null) {
         void handleNewThread(
           readNewThreadProjectRef(scopeProjectRef(shell.environmentId, shell.projectId)),
         );
@@ -4228,7 +4232,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             environmentMachineById.get(thread.environmentId) ?? "server"
                           }
                           project={
-                            projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
+                            thread.projectId === null
+                              ? null
+                              : (projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
+                                null)
                           }
                           projectIconFallbacks={projectIconFallbacksByKey.get(
                             `${thread.environmentId}:${thread.projectId}`,

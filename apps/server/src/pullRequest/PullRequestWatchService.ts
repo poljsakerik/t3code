@@ -110,10 +110,10 @@ const make = Effect.gen(function* () {
     const thread = yield* engine
       .getThreadShell(threadId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
-    if (thread === null || thread.deletedAt !== null) {
+    if (thread?.projectId == null || thread.deletedAt !== null) {
       return yield* new PullRequestWatchThreadNotFoundError({ threadId });
     }
-    return thread;
+    return { ...thread, projectId: thread.projectId };
   });
 
   // Keep the registration span stable across the service extraction.

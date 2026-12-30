@@ -6,11 +6,11 @@ import {
   agentDefinitionKey,
   type AgentCatalogInput,
   type AgentCatalogResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentDefinitions";
 import { loadAgentDefinition } from "./AgentDefinitionLoader.ts";
 import { downloadAgentSkill } from "./AgentSkills.ts";
 import { ProcessRunner } from "../processRunner.ts";
-import * as NodeOS from "node:os";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   AgentDefinitionError,
   type AgentDefinition,
@@ -21,7 +21,7 @@ import {
   AgentDefinitionCreateInput,
   type AgentDefinitionUpdateInput,
   type AgentInstructionDocument,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentDefinitions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -31,7 +31,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Result from "effect/Result";
-import type { PlatformError } from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 
 const isAgentDefinitionError = Schema.is(AgentDefinitionError);
@@ -103,7 +103,7 @@ export const discoverAgentDefinitions = Effect.fn("discoverAgentDefinitions")(
       directory: string,
       name: string,
       parentId: string | null,
-    ): Effect.fn.Return<void, PlatformError> {
+    ): Effect.fn.Return<void, PlatformError.PlatformError> {
       const children = yield* entries(directory);
       const files = new Set(
         children.filter((entry) => entry.type === "File").map((entry) => entry.name),
@@ -237,7 +237,7 @@ export const layer = Layer.effect(
     const workspace = Effect.fn("AgentDefinitionService.workspace")(function* (
       input: AgentDefinitionsListInput,
     ) {
-      const home = yield* fs.realPath(NodeOS.homedir());
+      const home = yield* fs.realPath(yield* HostProcess.HomeDirectory);
       if (input.projectId === undefined) return home;
       const project = yield* projects.get(input.projectId, { includeDeleted: true });
       if (Option.isNone(project) || project.value.deletedAt !== null) {
@@ -295,7 +295,7 @@ export const layer = Layer.effect(
       const visit = Effect.fn("AgentDefinitionService.visitInstructions")(function* (
         relative: string,
         allowDirectory = true,
-      ): Effect.fn.Return<void, AgentDefinitionError | PlatformError> {
+      ): Effect.fn.Return<void, AgentDefinitionError | PlatformError.PlatformError> {
         const file = path.join(root, relative);
         if ((yield* fs.realPath(file)) !== file) {
           otherInstructionPaths.push(relative);
@@ -353,7 +353,7 @@ export const layer = Layer.effect(
       const root = yield* workspace(input);
       return {
         scope:
-          root === (yield* fs.realPath(NodeOS.homedir()))
+          root === (yield* fs.realPath(yield* HostProcess.HomeDirectory))
             ? ("global" as const)
             : ("project" as const),
         agents: yield* discover(root),

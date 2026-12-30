@@ -965,6 +965,11 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       (existingThread !== undefined && input.modelSelection !== undefined
         ? { ...existingThread, modelSelection: input.modelSelection }
         : (yield* getProjection(input.threadId, { fields: [] })).thread);
+    if (thread.projectId === null)
+      return yield* new OrchestrationV2CheckpointUnavailableError({
+        threadId: input.threadId,
+        target: "project workspace",
+      });
     const workspaceStrategy =
       prepareWorktree !== undefined
         ? {

@@ -555,7 +555,7 @@ import {
   WorkflowConfigError,
   WorkflowListProfilesInput,
   WorkflowListProfilesResult,
-} from "./workflow.ts";
+} from "./verifiedWorkflow.ts";
 
 import {
   AgentDefinitionError,

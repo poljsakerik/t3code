@@ -263,10 +263,10 @@ export function SubagentMetadataSegments(props: {
   const shells = {
     parent: hoisted.parentShell ?? undefined,
     child: hoisted.childShell ?? undefined,
-    parentProject: hoisted.parentShell
+    parentProject: hoisted.parentShell?.projectId
       ? (hoisted.projectsById.get(hoisted.parentShell.projectId) ?? null)
       : null,
-    childProject: hoisted.childShell
+    childProject: hoisted.childShell?.projectId
       ? (hoisted.projectsById.get(hoisted.childShell.projectId) ?? null)
       : null,
   };

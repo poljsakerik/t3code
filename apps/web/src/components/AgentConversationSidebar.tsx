@@ -1,3 +1,4 @@
+import { T, useGT, useMessages } from "gt-react";
 import {
   buildAgentConversationData,
   buildAgentConversationScopes,
@@ -23,8 +24,8 @@ import { newThreadId } from "../lib/utils";
 import { useEffect, useState } from "react";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useRouter, Link } from "@tanstack/react-router";
-import { CommandId, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
-import { useProjects, useThreadShells, waitForThreadShell } from "../state/entities";
+import { CommandId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { useProjects, useQuietThreadShells, waitForThreadShell } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { projectEnvironment } from "../state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
@@ -41,6 +42,7 @@ import { Button } from "./ui/button";
 
 export function useStartAgentConversation() {
   const { isMobile, setOpenMobile } = useSidebar();
+  const gt = useGT();
   const launch = useAtomCommand(
     orchestrationEnvironment.v2.launchThread,
     "start agent conversation",
@@ -54,7 +56,7 @@ export function useStartAgentConversation() {
         commandId: CommandId.make(newThreadId()),
         threadId,
         agent: { agentId: owner.agentId, sourceProjectId: owner.sourceProjectId },
-        title: `Conversation with ${owner.name}`,
+        title: gt`Conversation with ${{ name: owner.name }}`,
         creationSource: "web",
       },
     });
@@ -63,8 +65,8 @@ export function useStartAgentConversation() {
       if (!ready) {
         toastManager.add({
           type: "error",
-          title: "Conversation created, but not loaded",
-          description: "Reconnect and open the conversation from the sidebar.",
+          title: gt`Conversation created, but not loaded`,
+          description: gt`Reconnect and open the conversation from the sidebar.`,
         });
         return;
       }
@@ -81,11 +83,11 @@ export function useStartAgentConversation() {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: "Could not start conversation",
+        title: gt`Could not start conversation`,
         description:
           error instanceof Error
             ? error.message
-            : "Check the agent configuration and environment connection.",
+            : gt`Check the agent configuration and environment connection.`,
       });
     }
   });
@@ -124,8 +126,9 @@ function AgentScope({
   archived: boolean;
   query: string;
 }) {
+  const gt = useGT();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const threads = useThreadShells();
+  const threads = useQuietThreadShells();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebar();
   const catalog = useEnvironmentQuery(
@@ -160,14 +163,17 @@ function AgentScope({
       </h2>
       {catalog.error !== null ? (
         <p className="text-xs text-destructive">
-          Could not load agents. <button onClick={() => catalog.refresh()}>Retry</button>
+          <T>Could not load agents.</T>
+          <button onClick={() => catalog.refresh()}>
+            <T>Retry</T>
+          </button>
         </p>
       ) : null}
       {query &&
       ![...owners.values()].some((owner) => owner.name.toLowerCase().includes(query)) &&
       !conversations.some((thread) => thread.title.toLowerCase().includes(query)) ? (
         <p className="px-2.5 py-2 text-xs text-sidebar-muted-foreground">
-          No matching agents or conversations.
+          <T>No matching agents or conversations.</T>
         </p>
       ) : null}
       {[...owners.values()].map((owner) => {
@@ -207,12 +213,12 @@ function AgentScope({
                 />
               </button>
               <SidebarHeaderIconButton
-                label={`New conversation with ${owner.name}`}
+                label={gt`New conversation with ${{ name: owner.name }}`}
                 disabled={!exists || needsModel || !supported || pending !== null}
                 tooltip={
                   needsModel
-                    ? "Configure a model in agent.ts to start a conversation"
-                    : `New conversation with ${owner.name}`
+                    ? gt`Add a model in agent.ts to start chatting.`
+                    : gt`New conversation with ${{ name: owner.name }}`
                 }
                 onClick={() => {
                   setPending(owner.agentId);
@@ -224,17 +230,17 @@ function AgentScope({
             </div>
             {needsModel ? (
               <p className="px-2.5 py-1 text-xs leading-relaxed text-sidebar-muted-foreground">
-                Add a model in agent.ts to start chatting.
+                <T>Add a model in agent.ts to start chatting.</T>
               </p>
             ) : null}
             {!exists ? (
               <p className="px-2.5 py-1 text-xs leading-relaxed text-sidebar-muted-foreground">
-                Agent unavailable. Saved conversations are still here.
+                <T>Agent unavailable. Saved conversations are still here.</T>
               </p>
             ) : null}
             {expanded && history.length === 0 && exists && !needsModel ? (
               <p className="px-2.5 py-1 text-xs text-sidebar-muted-foreground">
-                No conversations yet
+                <T>No conversations yet</T>
               </p>
             ) : null}
             {expanded &&
@@ -278,7 +284,9 @@ function AgentScope({
                       size="icon-xs"
                       variant="ghost-muted"
                       aria-label={
-                        thread.archivedAt === null ? "Archive conversation" : "Restore conversation"
+                        thread.archivedAt === null
+                          ? gt`Archive conversation`
+                          : gt`Restore conversation`
                       }
                       onClick={() => {
                         const command = thread.archivedAt === null ? archiveThread : restoreThread;
@@ -306,6 +314,7 @@ function AgentScope({
 export default function AgentConversationSidebar() {
   const { isMobile, setOpenMobile } = useSidebar();
   const { environments } = useEnvironments();
+  const gt = useGT();
   const [archived, setArchived] = useState(false);
   const [query, setQuery] = useState("");
   return (
@@ -316,15 +325,15 @@ export default function AgentConversationSidebar() {
           <Search aria-hidden className="size-4 shrink-0" />
           <input
             type="search"
-            aria-label="Search agents and conversations"
-            placeholder="Search"
+            aria-label={gt`Search agents and conversations`}
+            placeholder={gt`Search`}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             className="w-full min-w-0 bg-transparent text-sm text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground"
           />
         </label>
         <SidebarHeaderIconButton
-          label={archived ? "Hide archived conversations" : "Show archived conversations"}
+          label={archived ? gt`Hide archived` : gt`Show archived`}
           aria-pressed={archived}
           onClick={() => setArchived(!archived)}
         >
@@ -351,10 +360,10 @@ export default function AgentConversationSidebar() {
           activeProps={{ className: "bg-sidebar-row-active text-sidebar-foreground" }}
         >
           <Settings2 aria-hidden className="size-4" />
-          Browse agents
+          <T>Browse agents</T>
         </Link>
       </div>
-      <SidebarChromeFooter />
+      <SidebarChromeFooter isElectron={isElectron} />
     </>
   );
 }
@@ -369,8 +378,9 @@ function AgentEnvironment({
   query: string;
 }) {
   const { environments } = useEnvironments();
+  const gt = useGT();
   const projects = useProjects();
-  const threads = useThreadShells();
+  const threads = useQuietThreadShells();
   const archive = useEnvironmentQuery(
     archived
       ? orchestrationEnvironment.archivedShellSnapshot({
@@ -380,6 +390,7 @@ function AgentEnvironment({
       : null,
   );
   const scopes = buildAgentConversationScopes({
+    resolve: useMessages(),
     environmentId: environment.environmentId,
     projects,
     threads,
@@ -389,7 +400,7 @@ function AgentEnvironment({
     <div key={environment.environmentId}>
       {environment.serverConfig?.agentConversations !== true ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">
-          Update {environment.label} to start agent conversations.
+          {gt`Update ${{ environment: environment.label }} to start agent conversations.`}
         </p>
       ) : null}
       {[...scopes].map(([sourceProjectId, scope]) => (

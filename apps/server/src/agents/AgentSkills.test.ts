@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { searchAgentSkills } from "./AgentSkills.ts";
 
 it.effect("searches the public catalog and ignores entries that cannot be installed", () =>

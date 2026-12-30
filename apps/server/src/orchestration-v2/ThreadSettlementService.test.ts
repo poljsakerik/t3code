@@ -228,7 +228,7 @@ describe("resolveAutoSettlementAt", () => {
     ).toBeNull();
 
     // A checked-out fork can have a different local branch name.
-    const branchPullRequest = { ...link, projectId: thread.projectId };
+    const branchPullRequest = { ...link, projectId: thread.projectId! };
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,

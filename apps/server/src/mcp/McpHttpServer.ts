@@ -467,7 +467,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         ? Effect.undefined
         : projections.value.getThreadShell(threadId).pipe(
             Effect.flatMap((thread) =>
-              thread === null
+              thread?.projectId == null
                 ? Effect.undefined
                 : Cache.get(projectChecks, thread.projectId).pipe(Effect.flatten),
             ),

@@ -140,15 +140,15 @@ import {
 } from "./RestartBackgroundNote.ts";
 
 export function providerRuntimePolicyForRun(
-  base: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  base: ProviderAdapter.ProviderAdapterRuntimePolicy,
   run: Pick<OrchestrationV2Run, "workflowSkillAllowlist" | "agentMcpConnections">,
-): ProviderAdapter.ProviderAdapterV2RuntimePolicy {
+): ProviderAdapter.ProviderAdapterRuntimePolicy {
   if (
     base.detachedConversation ||
     (run.workflowSkillAllowlist === undefined && run.agentMcpConnections === undefined)
   )
     return base;
-  return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     ...base,
     ...(run.agentMcpConnections === undefined
       ? {}
@@ -1680,7 +1680,13 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+      const projectThread =
+        projection.thread.projectId === null
+          ? undefined
+          : { ...projection.thread, projectId: projection.thread.projectId };
+      const recreateResult = yield* Effect.result(
+        projectThread === undefined ? Effect.void : restoreMissingWorktree(projectThread),
+      );
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
@@ -1702,7 +1708,10 @@ export const layer: Layer.Layer<
       if (recreateResult.success !== undefined)
         yield* worktreeRestore.markSetupPending(recreateResult.success.worktreePath);
       const recreated =
-        recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
+        recreateResult.success ??
+        (projectThread === undefined
+          ? undefined
+          : yield* worktreeRestore.pendingSetup(projectThread));
       if (recreated !== undefined) {
         const { project, worktreePath } = recreated;
         // Opening the setup terminal takes its own workspace lease.
@@ -1890,7 +1899,7 @@ export const layer: Layer.Layer<
           : yield* runExecution.forkBaseline({
               appThread: projection.thread,
               run,
-              checkpointScope,
+              checkpointScope: checkpointScope ?? null,
               sourceOrdinalWithinScope,
             });
       const brokenNativeThread = providerThread.status === "error";
@@ -4211,7 +4220,7 @@ export const layer: Layer.Layer<
         session: deliverySession,
         run: runningRun,
         rootNode: runningRootNode,
-        checkpointScope,
+        checkpointScope: checkpointScope ?? null,
         providerThread: { ...runningProviderThread, pendingBackgroundTasks },
         attempt: runningAttempt,
         attemptId: attempt.id,
@@ -4367,7 +4376,7 @@ export const layer: Layer.Layer<
           const nativeFork = yield* makeNativeFork(providerSessions.holdForTurnStart);
           const withLease = Effect.gen(function* () {
             const project =
-              thread.worktreePath === null
+              thread.worktreePath === null && thread.projectId !== null
                 ? yield* projects
                     .get(thread.projectId, { includeDeleted: true })
                     .pipe(Effect.map(Option.getOrUndefined))

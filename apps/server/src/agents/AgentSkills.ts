@@ -1,11 +1,12 @@
-import { HttpClient, HttpClientResponse } from "effect/http";
-import type { PlatformError } from "effect/PlatformError";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import type * as PlatformError from "effect/PlatformError";
 import {
   AgentDefinitionError,
   AgentSkillSearchResult,
   type AgentSkillSearchInput,
   type AgentSkillInstallInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentDefinitions";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -83,7 +84,7 @@ export const downloadAgentSkill = Effect.fn("downloadAgentSkill")(
     // Refuse linked payloads before copying them into an authored agent.
     const validate = Effect.fn("downloadAgentSkill.validate")(function* (
       file: string,
-    ): Effect.fn.Return<void, PlatformError | AgentDefinitionError> {
+    ): Effect.fn.Return<void, PlatformError.PlatformError | AgentDefinitionError> {
       if ((yield* fs.realPath(file)) !== file) {
         return yield* new AgentDefinitionError({
           message: "Skill packages containing symbolic links are not supported.",

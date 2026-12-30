@@ -2055,7 +2055,9 @@ const make = Effect.gen(function* () {
       const members = deleted ? [thread, ...group] : group;
       const project = deleted
         ? { workspaceRoot: thread.workspaceRoot }
-        : projectsById.get(thread.projectId);
+        : thread.projectId === null
+          ? undefined
+          : projectsById.get(thread.projectId);
       const entry: StorageCleanupReportEntry = {
         kind: "worktree",
         outcome: "kept",

@@ -402,11 +402,11 @@ export default function DiffPanel({
   );
   const taskFolderData = useRetainedScopedValue(taskFolderScopeKey, taskFolderQuery.data, !visible);
   const projectFoldersScopeKey =
-    tracksFolders && activeThread != null && threadWorktreePath === null
+    tracksFolders && activeThread?.projectId != null && threadWorktreePath === null
       ? JSON.stringify([activeThread.environmentId, activeThread.projectId])
       : null;
   const projectFoldersQuery = useEnvironmentQuery(
-    visible && tracksFolders && activeThread != null && threadWorktreePath === null
+    visible && tracksFolders && activeThread?.projectId != null && threadWorktreePath === null
       ? filesystemEnvironment.listFolders({
           environmentId: activeThread.environmentId,
           input: { projectId: activeThread.projectId },

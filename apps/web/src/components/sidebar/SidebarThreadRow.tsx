@@ -822,7 +822,7 @@ export function resolveSidebarThreadStatus(
     wokeAtDate !== null &&
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
-  const topStatus =
+  const runtimeTopStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
           label:
@@ -840,6 +840,45 @@ export function resolveSidebarThreadStatus(
           woke: isWoke,
           unread: isUnread,
         });
+  const workflowStatus = thread.workflow?.status;
+  // A request blocked on the user outranks the workflow phase: "Planning"
+  // would hide that the planner is waiting on an answer.
+  const isBlockedOnUser =
+    status === "approval" ||
+    status === "input" ||
+    status === "offline" ||
+    status === "connecting" ||
+    status === "reconnecting";
+  const topStatus =
+    workflowStatus && !isBlockedOnUser
+      ? {
+          label: {
+            draft: gt`Draft`,
+            planning: gt`Planning`,
+            planned: gt`Planned`,
+            implementing: gt`Implementing`,
+            checking: gt`Checking`,
+            reviewing: gt`Reviewing`,
+            revising: gt`Revising`,
+            done: gt`Verified`,
+            needs_human: gt`Needs human`,
+          }[workflowStatus],
+          icon:
+            workflowStatus === "done"
+              ? ("done" as const)
+              : workflowStatus === "needs_human" || workflowStatus === "planned"
+                ? ("input" as const)
+                : status === "preparing" || status === "working"
+                  ? ("working" as const)
+                  : ("waiting" as const),
+          className:
+            workflowStatus === "needs_human"
+              ? "text-warning-foreground"
+              : workflowStatus === "done"
+                ? "text-success-foreground"
+                : "text-info-foreground",
+        }
+      : runtimeTopStatus;
   return { status, topStatus, isWoke, isUnread };
 }
 
@@ -1088,7 +1127,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     leaseLiveStatus,
     thread.pullRequests,
     thread.branchPullRequest,
-    thread.projectId,
+    thread.projectId ?? undefined,
     props.multiplePullRequestsSupported,
   );
   const branchTarget =
@@ -1431,7 +1470,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const prBadgeShape = useSharedThreadPullRequestBadge(
     thread.environmentId,
-    thread.projectId,
+    thread.projectId ?? undefined,
     supportsMultiplePullRequests ? thread.pullRequests : undefined,
   );
   const openLinkedItems = () => {

@@ -507,7 +507,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
-    const projectTitle = project?.title;
+    const projectTitle = thread.projectId === null ? "Agent conversation" : project?.title;
     const searchableProjectTitle = project?.isScratch ? null : projectTitle;
     const descriptionParts: string[] = [];
 

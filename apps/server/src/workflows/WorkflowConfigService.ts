@@ -1,5 +1,5 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProjectId,
   ResolvedWorkflowProfile,
   WorkflowConfigError,
   type WorkflowProfileSummary,
@@ -7,7 +7,7 @@ import {
   type ResolvedWorkflowProfile as ResolvedWorkflowProfileType,
   type ResolvedWorkflowAgent,
   type WorkflowProfileDefinition as WorkflowProfileDefinitionType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/verifiedWorkflow";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as NodeOS from "node:os";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parse } from "yaml";
 
 import { loadAgentDefinition } from "../agents/AgentDefinitionLoader.ts";
@@ -25,7 +25,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { T3ProjectFileLoader } from "../project/T3ProjectFileLoader.ts";
 import { WorkspacePaths } from "../workspace/WorkspacePaths.ts";
 
-export { WorkflowConfigError } from "@t3tools/contracts";
+export { WorkflowConfigError } from "@t3tools/contracts/verifiedWorkflow";
 
 export interface WorkflowConfigServiceShape {
   readonly listProfiles: (input: {
@@ -133,7 +133,16 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-    const projectFile = yield* projectFileLoader.load(project.workspaceRoot);
+    const projectFile = yield* projectFileLoader.load(project.workspaceRoot).pipe(
+      Effect.mapError(
+        (cause) =>
+          new WorkflowConfigError({
+            profileId: input.profileId,
+            detail: "could not load project file",
+            cause,
+          }),
+      ),
+    );
     const workflowsDirectory = Option.match(projectFile, {
       onNone: () => defaultRepositoryWorkflowsDirectory,
       onSome: (file) => file.workflowsDirectory ?? defaultRepositoryWorkflowsDirectory,
@@ -186,8 +195,9 @@ const make = Effect.gen(function* () {
     readonly workspaceRoot: string;
     readonly profileId: string;
   }) {
-    const roots = yield* Effect.forEach([input.workspaceRoot, NodeOS.homedir()], (root) =>
-      fs.realPath(root),
+    const roots = yield* Effect.forEach(
+      [input.workspaceRoot, yield* HostProcess.HomeDirectory],
+      (root) => fs.realPath(root),
     ).pipe(
       Effect.mapError(
         (cause) =>

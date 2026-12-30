@@ -249,7 +249,8 @@ export const resolveBranchTarget = Effect.fn("PullRequestsToolkit.resolveBranchT
         )
       : undefined;
   const known = thread.branchPullRequest ?? opened;
-  if (known === undefined) return yield* new PullRequestBranchHasNoneError();
+  if (known === undefined || thread.projectId === null)
+    return yield* new PullRequestBranchHasNoneError();
   // Its own URL names its host, which a project without a recognised remote cannot.
   const target = yield* resolveTarget(
     { url: known.url, repository: known.repository, number: known.number },

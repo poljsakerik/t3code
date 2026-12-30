@@ -1350,6 +1350,39 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(file?.uploadEnvironmentId).toBeUndefined();
     expect(file && composerFileNeedsReattach(file)).toBe(true);
   });
+  it("defers cleanup of a previous empty draft until a route handoff completes", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+
+    store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, otherDraftId, {
+      threadId: otherThreadId,
+      deferPreviousDraftCleanup: true,
+    });
+
+    expect(useComposerDraftStore.getState().getDraftThreadByProjectRef(projectRef)?.threadId).toBe(
+      otherThreadId,
+    );
+    expect(useComposerDraftStore.getState().getDraftThread(draftId)?.threadId).toBe(threadId);
+
+    store.cleanupDraftThreadIfUnused(draftId);
+
+    expect(useComposerDraftStore.getState().getDraftThread(draftId)).toBeNull();
+  });
+
+  it("keeps a deferred draft when the user adds content during the route handoff", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, otherDraftId, {
+      threadId: otherThreadId,
+      deferPreviousDraftCleanup: true,
+    });
+
+    store.setPrompt(draftId, "keep this work");
+    store.cleanupDraftThreadIfUnused(draftId);
+
+    expect(useComposerDraftStore.getState().getDraftThread(draftId)?.threadId).toBe(threadId);
+    expect(draftByKey(draftId)?.prompt).toBe("keep this work");
+  });
 });
 
 function modelReconciliationHarness(

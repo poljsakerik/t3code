@@ -1,7 +1,8 @@
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
-import * as NodeOS from "node:os";
-import { CommandId, AgentDefinitionError } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { AgentDefinitionError } from "@t3tools/contracts/agentDefinitions";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -44,7 +45,8 @@ const launchAgentConversation = Effect.fn("launchAgentConversation")(
           message: "The agent's source project is unavailable.",
         });
       }
-      const sourceRoot = yield* fs.realPath(project?.workspaceRoot ?? NodeOS.homedir());
+      const home = yield* HostProcess.HomeDirectory;
+      const sourceRoot = yield* fs.realPath(project?.workspaceRoot ?? home);
       const catalog = yield* discoverAgentDefinitions(sourceRoot);
       const definition = catalog.find((agent) => agent.id === input.agent.agentId);
       if (definition === undefined) {
@@ -63,7 +65,7 @@ const launchAgentConversation = Effect.fn("launchAgentConversation")(
       const stateRoot = path.join(config.stateDir, "agent-conversations");
       const root =
         project !== null && isInsideSource(stateRoot)
-          ? path.join(NodeOS.homedir(), ".t3", "agent-conversations")
+          ? path.join(home, ".t3", "agent-conversations")
           : stateRoot;
       if (project !== null && isInsideSource(root)) {
         return yield* new AgentDefinitionError({

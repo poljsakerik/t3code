@@ -323,7 +323,7 @@ export function DevicePanel(props: {
           ) : null}
           {awaitedDevices.length > 0 ? (
             <div role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">
-              Waiting for {awaitedDevices.join(", ")}: another thread is using it.
+              {gt`Waiting for ${{ devices: awaitedDevices.join(", ") }}. Another thread is using it.`}
             </div>
           ) : null}
           {operationError ? (

@@ -42,7 +42,7 @@ export type VisibleThreadListThread = Pick<
   EnvironmentThreadShell,
   "archivedAt" | "environmentId" | "id" | "lineage"
 > & {
-  readonly projectId: string;
+  readonly projectId: string | null;
   readonly handoff?: EnvironmentThreadShell["handoff"];
   readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
 };
@@ -132,6 +132,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   const scopedProjectKeys = options.scopedProjectKeys ?? null;
   const listed = threads.filter(
     (thread) =>
+      thread.projectId !== null &&
       thread.archivedAt === null &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },

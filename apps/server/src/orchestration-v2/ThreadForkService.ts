@@ -1,3 +1,6 @@
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { retainAgentSkill } from "../agents/AgentConversationResources.ts";
 import { ContextTransferId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2Actor,
@@ -88,117 +91,165 @@ export const layer: Layer.Layer<ThreadForkServiceV2, never, FileSystem.FileSyste
           directory: path.dirname(sourceAgent.directory),
           prefix: "conversation-",
         });
-      }
-      if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
-        return yield* new ThreadForkPlanError({
-          sourceThreadId: input.sourceProjection.thread.id,
-          targetThreadId: input.targetThreadId,
-          cause: forkableSourceRunStatusError(sourceRun),
-        });
-      }
-      // The remote parent delegated the source thread, and an agent launched it, not its forks.
-      // Nor is a fork a step of the run its source was one of, or part of its move.
-      const {
-        delegatedFrom: _delegatedFrom,
-        launchedFrom: _launchedFrom,
-        workflowRun: _workflowRun,
-        handoff: _handoff,
-        movedFrom: _movedFrom,
-        settleOnMerge: _settleOnMerge,
-        movedSubagentBranches: _movedSubagentBranches,
-        // The source's rewind is not the fork's to wait on.
-        rollbackRequestId: _rollbackRequestId,
-        // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
-        group: _group,
-        ...inherited
-      } = input.sourceProjection.thread;
-      const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
-      const targetThread: OrchestrationV2AppThread = {
-        ...inherited,
-        ...(input.group === undefined ? {} : { group: input.group }),
-        // PR context follows the conversation; watches and review ownership stay with the source.
-        pullRequests: input.sourceProjection.thread.pullRequests?.map(
-          ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) =>
-            link,
-        ),
-        createdBy: input.createdBy,
-        creationSource: input.creationSource,
-        id: input.targetThreadId,
-        title: input.title ?? `${input.sourceProjection.thread.title} fork`,
-        // The source's title job and rename stay with the source thread. An agent's title is a
-        // chosen name; the one a client sends is a stand-in ("X fork") the first message replaces.
-        titleRegeneration: null,
-        lastTitleRegeneration: null,
-        titleRenamed: input.createdBy === "agent" && input.title !== undefined,
-        activeProviderThreadId: null,
-        // A fork is an ordinary exploratory thread unless a workflow is
-        // explicitly created for it. Reviewer forks must never recursively
-        // run the source workflow.
-        workflow: null,
-        lineage: {
-          parentThreadId: input.sourceProjection.thread.id,
-          relationshipToParent: "fork",
-          rootThreadId: sourceLineage.rootThreadId,
-          ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
-          ...(input.sideChat ? { sideChat: true } : {}),
-        },
-        forkedFrom:
-          sourceRun === null
-            ? null
-            : { type: "run", threadId: input.sourceProjection.thread.id, runId: sourceRun.id },
-        createdAt: input.createdAt,
-        updatedAt: input.createdAt,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        unsettledAt: null,
-        snoozedUntil: null,
-        snoozedAt: null,
-        lastSnoozeWakeAt: null,
-        limitRecovery: null,
-        rollbackFailure: null,
-        rollbackUnrestored: null,
-        pinnedAt: null,
-        pinOrderKey: null,
-        activeOrderKey: null,
-        activeOrderAt: null,
-        autoSettleDisabledAt: null,
-        // A guest link belongs to the thread it was made for.
-        guestShare: null,
-        lastResultAt: null,
-        lastVisitedAt: null,
-        // A fork is a new thread; it does not inherit how often the source was opened.
-        opens: null,
-        deletedAt: null,
-      };
-      const transfer: OrchestrationV2ContextTransfer = {
-        id: input.transferId,
-        type: "fork",
-        sourceThreadId: input.sourceProjection.thread.id,
-        targetThreadId: input.targetThreadId,
-        sourcePoint: input.canonicalSourcePoint,
-        basePoint: null,
-        sourceProviderInstanceId:
-          sourceRun?.providerInstanceId ?? input.sourceProjection.thread.providerInstanceId,
-        // Only native forks retain this context; portable handoffs rebuild it.
-        sourceTokenUsage:
-          (sourceRun?.status === "completed" || sourceRun?.status === "waiting") &&
-          input.sourceProviderThread?.nativeThreadRef?.strength === "strong"
-            ? input.sourceTokenUsage
-            : undefined,
-        targetProviderInstanceId: null,
-        targetRunId: null,
-        status: "pending",
-        resolution: null,
-        createdBy: input.createdBy,
-        error:
-          input.sourceProviderThread?.nativeThreadRef?.strength === "strong"
-            ? null
-            : "Source provider thread does not expose a strong native thread ref.",
-        createdAt: input.createdAt,
-        updatedAt: input.createdAt,
-        consumedAt: null,
-      };
-      return { targetThread, transfer };
+        yield* retainAgentSkill(sourceAgent.directory, directory).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+          Effect.onError(() => fs.remove(directory, { recursive: true }).pipe(Effect.ignore)),
+        );
+        return {
+          ...sourceAgent,
+          directory,
+          definition: {
+            ...sourceAgent.definition,
+            instructions: sourceAgent.definition.instructions.replaceAll(
+              sourceAgent.directory,
+              directory,
+            ),
+          },
+        };
+      });
+      return ThreadForkServiceV2.of({
+        plan: Effect.fn("ThreadForkService.plan")(function* (input) {
+          const { sourceRun } = input;
+          const sourceLineage = input.sourceProjection.thread.lineage;
+          // A task a linked environment delegated here is a subagent of a remote thread.
+          if (
+            input.sideChat &&
+            (sourceLineage.sideChat ||
+              sourceLineage.relationshipToParent === "subagent" ||
+              input.sourceProjection.thread.delegatedFrom !== undefined)
+          ) {
+            return yield* new ThreadForkPlanError({
+              sourceThreadId: input.sourceProjection.thread.id,
+              targetThreadId: input.targetThreadId,
+              cause: sourceLineage.sideChat
+                ? "A side chat cannot start another side chat."
+                : "A subagent cannot start a side chat.",
+            });
+          }
+          if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
+            return yield* new ThreadForkPlanError({
+              sourceThreadId: input.sourceProjection.thread.id,
+              targetThreadId: input.targetThreadId,
+              cause: forkableSourceRunStatusError(sourceRun),
+            });
+          }
+          const sourceAgent = input.sourceProjection.thread.agent;
+          const agent =
+            sourceAgent === undefined
+              ? undefined
+              : yield* copyAgent(sourceAgent).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ThreadForkPlanError({
+                        sourceThreadId: input.sourceProjection.thread.id,
+                        targetThreadId: input.targetThreadId,
+                        cause,
+                      }),
+                  ),
+                );
+          // The remote parent delegated the source thread, and an agent launched it, not its forks.
+          // Nor is a fork a step of the run its source was one of, or part of its move.
+          const {
+            delegatedFrom: _delegatedFrom,
+            launchedFrom: _launchedFrom,
+            workflowRun: _workflowRun,
+            handoff: _handoff,
+            movedFrom: _movedFrom,
+            settleOnMerge: _settleOnMerge,
+            movedSubagentBranches: _movedSubagentBranches,
+            // The source's rewind is not the fork's to wait on.
+            rollbackRequestId: _rollbackRequestId,
+            // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
+            group: _group,
+            ...inherited
+          } = input.sourceProjection.thread;
+          const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
+          const targetThread: OrchestrationV2AppThread = {
+            ...inherited,
+            ...(agent === undefined ? {} : { agent }),
+            ...(input.group === undefined ? {} : { group: input.group }),
+            // PR context follows the conversation; watches and review ownership stay with the source.
+            pullRequests: input.sourceProjection.thread.pullRequests?.map(
+              ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) =>
+                link,
+            ),
+            createdBy: input.createdBy,
+            creationSource: input.creationSource,
+            id: input.targetThreadId,
+            title: input.title ?? `${input.sourceProjection.thread.title} fork`,
+            // The source's title job and rename stay with the source thread. An agent's title is a
+            // chosen name; the one a client sends is a stand-in ("X fork") the first message replaces.
+            titleRegeneration: null,
+            lastTitleRegeneration: null,
+            titleRenamed: input.createdBy === "agent" && input.title !== undefined,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: input.sourceProjection.thread.id,
+              relationshipToParent: "fork",
+              rootThreadId: sourceLineage.rootThreadId,
+              ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
+              ...(input.sideChat ? { sideChat: true } : {}),
+            },
+            forkedFrom:
+              sourceRun === null
+                ? null
+                : { type: "run", threadId: input.sourceProjection.thread.id, runId: sourceRun.id },
+            createdAt: input.createdAt,
+            updatedAt: input.createdAt,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            unsettledAt: null,
+            snoozedUntil: null,
+            snoozedAt: null,
+            lastSnoozeWakeAt: null,
+            limitRecovery: null,
+            rollbackFailure: null,
+            rollbackUnrestored: null,
+            pinnedAt: null,
+            pinOrderKey: null,
+            activeOrderKey: null,
+            activeOrderAt: null,
+            autoSettleDisabledAt: null,
+            // A guest link belongs to the thread it was made for.
+            guestShare: null,
+            lastResultAt: null,
+            lastVisitedAt: null,
+            // A fork is a new thread; it does not inherit how often the source was opened.
+            opens: null,
+            deletedAt: null,
+          };
+          const transfer: OrchestrationV2ContextTransfer = {
+            id: input.transferId,
+            type: "fork",
+            sourceThreadId: input.sourceProjection.thread.id,
+            targetThreadId: input.targetThreadId,
+            sourcePoint: input.canonicalSourcePoint,
+            basePoint: null,
+            sourceProviderInstanceId:
+              sourceRun?.providerInstanceId ?? input.sourceProjection.thread.providerInstanceId,
+            // Only native forks retain this context; portable handoffs rebuild it.
+            sourceTokenUsage:
+              (sourceRun?.status === "completed" || sourceRun?.status === "waiting") &&
+              input.sourceProviderThread?.nativeThreadRef?.strength === "strong"
+                ? input.sourceTokenUsage
+                : undefined,
+            targetProviderInstanceId: null,
+            targetRunId: null,
+            status: "pending",
+            resolution: null,
+            createdBy: input.createdBy,
+            error:
+              input.sourceProviderThread?.nativeThreadRef?.strength === "strong"
+                ? null
+                : "Source provider thread does not expose a strong native thread ref.",
+            createdAt: input.createdAt,
+            updatedAt: input.createdAt,
+            consumedAt: null,
+          };
+          return { targetThread, transfer };
+        }),
+      });
     }),
   );

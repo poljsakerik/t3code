@@ -44,6 +44,9 @@ const failOnDefect = Effect.catchDefect((cause) =>
 export interface LazyProviderAdapterOptions<Module, E, R> {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
+  readonly workflowSkillIsolation?: NonNullable<
+    ProviderAdapter["Service"]["workflowSkillIsolation"]
+  >;
   readonly checksVersionAtHandshake?: boolean;
   readonly requiresInstallationWhileRunning?: boolean;
   readonly viewedIdlePolicy?: NonNullable<ProviderAdapter["Service"]["viewedIdlePolicy"]>;
@@ -126,6 +129,9 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
     ...(options.checksVersionAtHandshake === undefined
       ? {}
       : { checksVersionAtHandshake: options.checksVersionAtHandshake }),
+    ...(options.workflowSkillIsolation && {
+      workflowSkillIsolation: options.workflowSkillIsolation,
+    }),
     ...(options.viewedIdlePolicy && { viewedIdlePolicy: options.viewedIdlePolicy }),
     ...(options.requiresInstallationWhileRunning && { requiresInstallationWhileRunning: true }),
     ...(options.retired === undefined ? {} : { retired: options.retired }),

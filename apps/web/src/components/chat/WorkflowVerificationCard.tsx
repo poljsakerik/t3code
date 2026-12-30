@@ -1,4 +1,5 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { T, useGT } from "gt-react";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { CheckIcon, ShieldCheckIcon, XIcon } from "lucide-react";
 import { use, useState } from "react";
 import { cn } from "~/lib/utils";
@@ -16,29 +17,30 @@ export function WorkflowVerificationCard({
 }: {
   item: Extract<OrchestrationV2TurnItem, { readonly type: "workflow_verification" }>;
 }) {
+  const gt = useGT();
   const ctx = use(TimelineRowCtx);
   const phasePresentation =
     item.phase === "approved"
       ? {
-          label: item.reviewOnly ? "Approved" : "Verified",
+          label: item.reviewOnly ? gt`Approved` : gt`Verified`,
           className: "text-success-foreground",
           dot: "bg-success",
         }
       : item.phase === "changes_requested"
         ? {
-            label: "Changes requested",
+            label: gt`Changes requested`,
             className: "text-destructive-foreground",
             dot: "bg-destructive",
           }
         : item.phase === "needs_human"
           ? {
-              label: item.reviewOnly ? "Review failed" : "Needs human",
+              label: item.reviewOnly ? gt`Review failed` : gt`Needs human`,
               className: "text-destructive-foreground",
               dot: "bg-destructive",
             }
           : item.phase === "reviewing"
-            ? { label: "Reviewing", className: "text-info-foreground", dot: "bg-info" }
-            : { label: "Running checks", className: "text-info-foreground", dot: "bg-info" };
+            ? { label: gt`Reviewing`, className: "text-info-foreground", dot: "bg-info" }
+            : { label: gt`Running checks`, className: "text-info-foreground", dot: "bg-info" };
   const checkById = new Map(item.checks.map((check) => [check.checkId, check] as const));
   const reviewerNameById = new Map(
     item.reviewerLabels.map((reviewer) => [reviewer.id, reviewer.name] as const),
@@ -86,7 +88,9 @@ export function WorkflowVerificationCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="text-sm font-medium">
-              {item.reviewOnly ? "Review · round" : "Verification · revision"} {item.revision}
+              {item.reviewOnly
+                ? gt`Review · round ${{ revision: item.revision }}`
+                : gt`Verification · revision ${{ revision: item.revision }}`}
             </span>
             <span
               className={cn("inline-flex items-center gap-1 text-xs", phasePresentation.className)}
@@ -98,15 +102,16 @@ export function WorkflowVerificationCard({
           <p className="truncate text-xs text-muted-foreground">{item.profileName}</p>
         </div>
         <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-          {!item.reviewOnly && `${passedChecks}/${item.configuredChecks.length} checks · `}
-          {approvedReviews}/{item.reviewerLabels.length} approvals
+          {item.reviewOnly
+            ? gt`${{ approved: approvedReviews }}/${{ reviewers: item.reviewerLabels.length }} approvals`
+            : gt`${{ passed: passedChecks }}/${{ checks: item.configuredChecks.length }} checks · ${{ approved: approvedReviews }}/${{ reviewers: item.reviewerLabels.length }} approvals`}
         </span>
       </div>
 
       {item.configuredChecks.length > 0 ? (
         <div className="border-b border-border/45 px-3 py-2">
           <p className="mb-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-            Deterministic checks
+            <T>Deterministic checks</T>
           </p>
           <div className="space-y-1">
             {item.configuredChecks.map((definition) => {
@@ -126,13 +131,13 @@ export function WorkflowVerificationCard({
                     <span className="font-mono text-3xs text-muted-foreground">
                       {result === undefined
                         ? item.phase === "checking"
-                          ? "pending"
-                          : "not run"
+                          ? gt`pending`
+                          : gt`not run`
                         : result.passed
-                          ? "passed"
+                          ? gt`passed`
                           : result.timedOut
-                            ? "timed out"
-                            : `exit ${result.exitCode ?? "?"}`}
+                            ? gt`timed out`
+                            : gt`exit ${{ code: result.exitCode ?? "?" }}`}
                     </span>
                   </div>
                   <p className="mt-0.5 truncate ps-5 font-mono text-3xs text-muted-foreground/70">
@@ -141,7 +146,7 @@ export function WorkflowVerificationCard({
                   {failed && (result.stdout.trim() || result.stderr.trim()) ? (
                     <details className="mt-1 ps-5 text-3xs">
                       <summary className="cursor-pointer text-destructive-foreground">
-                        View failure output
+                        <T>View failure output</T>
                       </summary>
                       <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-muted/40 p-2 font-mono text-muted-foreground">
                         {[result.stdout, result.stderr].filter((text) => text.trim()).join("\n")}
@@ -158,7 +163,7 @@ export function WorkflowVerificationCard({
       {item.reviews.length > 0 ? (
         <div className="px-3 py-2">
           <p className="mb-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-            Reviewers
+            <T>Reviewers</T>
           </p>
           <div className="space-y-1.5">
             {item.reviews.map((review) => {
@@ -191,9 +196,9 @@ export function WorkflowVerificationCard({
                       )}
                     >
                       {approved
-                        ? "approved"
+                        ? gt`approved`
                         : rejected
-                          ? `${findings.filter((finding) => finding.severity === "blocking").length} blocking`
+                          ? gt`${{ count: findings.filter((finding) => finding.severity === "blocking").length }} blocking`
                           : review.status}
                     </span>
                     <button
@@ -201,7 +206,7 @@ export function WorkflowVerificationCard({
                       className="text-3xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                       onClick={() => ctx.onOpenThread(review.reviewerThreadId)}
                     >
-                      Open reviewer
+                      <T>Open reviewer</T>
                     </button>
                   </div>
                   {review.review?.summary ? (
@@ -283,9 +288,9 @@ export function WorkflowVerificationCard({
                 )
               }
             />
-            Select all
+            <T>Select all</T>
             <span className="text-muted-foreground">
-              {selectedFindings.length}/{selectableFindings.length} selected
+              {gt`${{ count: selectedFindings.length }}/${{ total: selectableFindings.length }} selected`}
             </span>
           </label>
           <Button
@@ -296,7 +301,7 @@ export function WorkflowVerificationCard({
               setSelectedFindingKeys(new Set());
             }}
           >
-            Implement selected
+            <T>Implement selected</T>
           </Button>
         </div>
       ) : null}

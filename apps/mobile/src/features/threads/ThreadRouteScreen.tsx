@@ -536,6 +536,28 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   }
   const routeThreadShown = selectedThread !== null && selectedThreadKey === routeThreadKey;
   const focused = useIsFocused();
+  const selectedMode = selectedThread?.agent ? "agents" : "code";
+  const selectedId = selectedThread?.id;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the list tab and its remembered selection in sync with navigation, including direct links.
+  useEffect(() => {
+    if (
+      !focused ||
+      !routeThreadShown ||
+      !environmentId ||
+      !selectedId ||
+      props.inspectorPresentation
+    )
+      return;
+    selectConversationMode(selectedMode);
+    rememberConversation(selectedMode, { environmentId, threadId: selectedId });
+  }, [
+    focused,
+    routeThreadShown,
+    environmentId,
+    selectedId,
+    selectedMode,
+    props.inspectorPresentation,
+  ]);
   const reopening =
     routeName === "Thread" &&
     !props.inspectorPresentation &&
@@ -727,7 +749,10 @@ function ThreadRouteHeader(
       resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
     : null;
   const subtitle =
-    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
+    statusLabel ??
+    [props.thread?.agent?.name ?? projectTitle, environmentLabel, originLabel]
+      .filter(Boolean)
+      .join(" · ");
   return (
     <ThreadHeader
       {...headerProps}
@@ -1435,7 +1460,7 @@ function ThreadRouteContent(
       input: buildProjectThreadStartTurnInput(
         {
           ...metadata,
-          projectId: selectedThread.projectId,
+          projectId: selectedThreadProject.id,
           projectCwd: selectedThreadProject.workspaceRoot,
           text: setupMessage.text,
           titleText: selectedThread.title,

@@ -1101,7 +1101,7 @@ function DeviceIntegrationControls({
         {...searchableSetting("exclusive-device-access")}
         serverScoped
         settingKeys={["exclusiveDeviceAccess"]}
-        description="Only one thread uses a simulator or emulator at a time. Other agents wait for it, and a thread gives its devices back when its turn ends. The Device panel can still open any device."
+        description={gt`Only one thread uses a simulator or emulator at a time. Other agents wait for it, and a thread gives its devices back when its turn ends. The Device panel can still open any device.`}
         control={
           <ScopedSwitch
             settingKeys={["exclusiveDeviceAccess"]}
@@ -1114,7 +1114,7 @@ function DeviceIntegrationControls({
               !anyHubEnabled ||
               pending !== null
             }
-            aria-label="One thread per device"
+            aria-label={gt`One thread per device`}
             onCheckedChange={(checked) =>
               void update("exclusive", { exclusiveAccessEnabled: Boolean(checked) })
             }

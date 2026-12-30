@@ -8,13 +8,26 @@ import {
   squashAtomCommandFailure,
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
+  type EnvironmentThreadShell,
+  presentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import { useGT, useMessages } from "gt-react-native";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { useEnvironmentScope } from "../../state/session";
 import { useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
-import { CommandId, ThreadId, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import { Pressable, View } from "react-native";
+import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import type { AgentCatalogResult } from "@t3tools/contracts/agentDefinitions";
+import {
+  CommandId,
+  ThreadId,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects, useNavigationThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -24,7 +37,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { uuidv4 } from "../../lib/uuid";
-import { useSelectWorkspaceDetail } from "../workspace/useSelectWorkspaceDetail";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
 export const conversationModeAtom = Atom.make<"code" | "agents">("code").pipe(Atom.keepAlive);
 export const conversationSelectionsAtom = Atom.make<{
@@ -41,6 +54,7 @@ export function selectConversationMode(mode: "code" | "agents") {
   appAtomRegistry.set(conversationModeAtom, mode);
 }
 export function AgentModeTabs({ restoreSelection = true }: { restoreSelection?: boolean }) {
+  const gt = useGT();
   const selectDetail = useSelectWorkspaceDetail();
   const mode = useAtomValue(conversationModeAtom);
   return (
@@ -70,7 +84,7 @@ export function AgentModeTabs({ restoreSelection = true }: { restoreSelection?: 
           <Text
             className={`text-center text-sm font-medium ${mode === value ? "text-foreground" : "text-foreground-muted"}`}
           >
-            {value === "code" ? "Code" : "Agents"}
+            {value === "code" ? gt`Code` : gt`Agents`}
           </Text>
         </Pressable>
       ))}
@@ -82,29 +96,20 @@ function AgentScope({
   environmentId,
   sourceProjectId,
   label,
-  available,
-  supported,
-  archived,
+  group,
+  canOperate,
+  threads,
+  refreshArchive,
 }: {
   environmentId: EnvironmentId;
   sourceProjectId: ProjectId | null;
   label: string;
-  available: boolean;
-  supported: boolean;
-  archived: boolean;
+  group: AgentCatalogResult["groups"][number] | undefined;
+  canOperate: boolean;
+  threads: ReadonlyArray<EnvironmentThreadShell>;
+  refreshArchive: () => void;
 }) {
-  const threads = useNavigationThreadShells();
-  const catalog = useEnvironmentQuery(
-    available
-      ? projectEnvironment.agentDefinitions({
-          environmentId,
-          input: sourceProjectId === null ? {} : { projectId: sourceProjectId },
-        })
-      : null,
-  );
-  const archive = useEnvironmentQuery(
-    archived ? orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} }) : null,
-  );
+  const gt = useGT();
   const launch = useAtomCommand(
     orchestrationEnvironment.v2.launchThread,
     "start agent conversation",
@@ -124,19 +129,18 @@ function AgentScope({
   const { conversations, definitions, owners } = buildAgentConversationData({
     environmentId,
     sourceProjectId,
-    threads: [
-      ...threads,
-      ...(archive.data?.threads ?? []).map((thread) => presentThreadShell(environmentId, thread)),
-    ],
-    catalog: catalog.data,
+    threads,
+    catalog: group
+      ? { scope: sourceProjectId === null ? "global" : "project", agents: group.agents }
+      : null,
   });
-  if (owners.size === 0 && !catalog.isPending && catalog.error === null) return null;
+  if (owners.size === 0 && !group?.error) return null;
   return (
     <View className="gap-2 px-4 py-3">
       <Text className="text-xs text-foreground-muted">{label}</Text>
-      {error || catalog.error ? (
+      {error || group?.error ? (
         <Text accessibilityRole="alert" className="text-sm text-destructive">
-          {error ?? catalog.error}
+          {error ?? group?.error}
         </Text>
       ) : null}
       {[...owners.values()].map((owner) => {
@@ -144,6 +148,7 @@ function AgentScope({
         const exists = definition !== undefined;
         const needsModel = definition?.configurationPath === null;
         const expanded = !collapsed.has(owner.agentId);
+        const canStart = canOperate && exists && !needsModel && !pending;
         const history = conversations
           .filter((thread) => thread.agent?.agentId === owner.agentId)
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -182,10 +187,10 @@ function AgentScope({
               </Pressable>
               <Pressable
                 className="size-11 items-center justify-center"
-                accessibilityLabel={`New conversation with ${owner.name}`}
+                accessibilityLabel={gt`New conversation with ${{ name: owner.name }}`}
                 accessibilityRole="button"
-                disabled={!supported || !exists || needsModel || pending}
-                accessibilityState={{ disabled: !supported || !exists || needsModel || pending }}
+                disabled={!canStart}
+                accessibilityState={{ disabled: !canStart }}
                 onPress={() => {
                   setPending(true);
                   setError(null);
@@ -195,7 +200,7 @@ function AgentScope({
                     input: {
                       commandId: CommandId.make(uuidv4()),
                       threadId,
-                      title: `Conversation with ${owner.name}`,
+                      title: gt`Conversation with ${{ name: owner.name }}`,
                       agent: { agentId: owner.agentId, sourceProjectId },
                       creationSource: "mobile",
                     },
@@ -207,7 +212,7 @@ function AgentScope({
                         setError(
                           cause instanceof Error
                             ? cause.message
-                            : "Could not start this conversation. Check the agent configuration and connection.",
+                            : gt`Could not start this conversation. Check the agent configuration and connection.`,
                         );
                       }
                     })
@@ -217,23 +222,19 @@ function AgentScope({
                 <SymbolView
                   name="square.and.pencil"
                   size={19}
-                  tintColorClassName={
-                    !supported || !exists || needsModel || pending
-                      ? "accent-foreground-muted"
-                      : "accent-foreground"
-                  }
+                  tintColorClassName={!canStart ? "accent-foreground-muted" : "accent-foreground"}
                 />
               </Pressable>
             </View>
             {needsModel || !exists ? (
               <Text className="pb-2 text-xs text-foreground-muted">
                 {needsModel
-                  ? "Add a model in agent.ts to start chatting."
-                  : "Agent unavailable. Saved conversations are still here."}
+                  ? gt`Add a model in agent.ts to start chatting.`
+                  : gt`Agent unavailable. Saved conversations are still here.`}
               </Text>
             ) : null}
             {expanded && history.length === 0 && exists && !needsModel ? (
-              <Text className="py-2 pl-7 text-xs text-foreground-muted">No conversations yet</Text>
+              <Text className="py-2 pl-7 text-xs text-foreground-muted">{gt`No conversations yet`}</Text>
             ) : null}
             {expanded &&
               history.map((thread) => (
@@ -244,6 +245,7 @@ function AgentScope({
                   <Pressable
                     className="min-h-11 min-w-0 flex-1 justify-center py-2"
                     accessibilityRole="button"
+                    disabled={!canOperate && thread.archivedAt !== null}
                     onPress={() => {
                       if (thread.archivedAt === null)
                         selectThread({ environmentId, id: thread.id });
@@ -252,7 +254,7 @@ function AgentScope({
                           (result) => {
                             if (result._tag === "Success")
                               selectThread({ environmentId, id: thread.id });
-                            archive.refresh();
+                            refreshArchive();
                           },
                         );
                     }}
@@ -263,15 +265,18 @@ function AgentScope({
                   </Pressable>
                   <Pressable
                     className="size-11 items-center justify-center"
+                    disabled={!canOperate}
                     accessibilityLabel={
-                      thread.archivedAt === null ? "Archive conversation" : "Restore conversation"
+                      thread.archivedAt === null
+                        ? gt`Archive conversation`
+                        : gt`Restore conversation`
                     }
                     accessibilityRole="button"
                     onPress={() => {
                       void (thread.archivedAt === null ? archiveThread : restoreThread)({
                         environmentId,
                         input: { threadId: thread.id },
-                      }).then(() => archive.refresh());
+                      }).then(() => refreshArchive());
                     }}
                   >
                     <SymbolView
@@ -289,16 +294,19 @@ function AgentScope({
   );
 }
 
-export function AgentConversations() {
+export function AgentConversations({ restoreSelection = true }: { restoreSelection?: boolean }) {
   const { environments } = useEnvironments();
+  const gt = useGT();
   const [archived, setArchived] = useState(false);
   return (
     <ScrollView className="flex-1 bg-screen" contentInsetAdjustmentBehavior="automatic">
+      <AgentModeTabs restoreSelection={restoreSelection} />
       {environments.map((environment) => (
         <AgentEnvironment
           key={environment.environmentId}
           environment={environment}
           archived={archived}
+          showEnvironmentLabel={environments.length > 1}
         />
       ))}
       <Pressable
@@ -306,7 +314,9 @@ export function AgentConversations() {
         accessibilityRole="button"
         onPress={() => setArchived(!archived)}
       >
-        <Text className="text-sm text-primary">{archived ? "Hide archived" : "Show archived"}</Text>
+        <Text className="text-sm text-primary">
+          {archived ? gt`Hide archived` : gt`Show archived`}
+        </Text>
       </Pressable>
     </ScrollView>
   );
@@ -315,45 +325,90 @@ export function AgentConversations() {
 function AgentEnvironment({
   environment,
   archived,
+  showEnvironmentLabel,
 }: {
   environment: ReturnType<typeof useEnvironments>["environments"][number];
   archived: boolean;
+  showEnvironmentLabel: boolean;
 }) {
-  const { environments } = useEnvironments();
+  const gt = useGT();
+  const canOperate = useEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope);
+  const canRead = useEnvironmentScope(environment.environmentId, AuthOrchestrationReadScope);
+  const supported = environment.serverConfig?.agentConversations === true;
   const projects = useProjects();
   const threads = useNavigationThreadShells();
+  const catalog = useEnvironmentQuery(
+    supported && canRead
+      ? projectEnvironment.agentCatalog({ environmentId: environment.environmentId, input: {} })
+      : null,
+  );
+  const groups = new Map(catalog.data?.groups.map((group) => [group.projectId, group]));
   const archive = useEnvironmentQuery(
-    archived
+    archived && canRead
       ? orchestrationEnvironment.archivedShellSnapshot({
           environmentId: environment.environmentId,
           input: {},
         })
       : null,
   );
+  const allThreads = archive.data
+    ? [
+        ...threads,
+        ...archive.data.threads.map((thread) =>
+          presentThreadShell(environment.environmentId, thread),
+        ),
+      ]
+    : threads;
+  const resolve = useMessages();
   const scopes = buildAgentConversationScopes({
     environmentId: environment.environmentId,
     projects,
     threads,
     archivedThreads: archive.data?.threads ?? [],
+    resolve,
   });
   return (
     <View key={environment.environmentId}>
-      {environment.serverConfig?.agentConversations !== true ? (
+      {environment.serverConfig && !supported ? (
         <Text className="px-4 py-2 text-sm text-foreground-muted">
-          Update {environment.label} to start agent conversations.
+          {gt`Update ${{ environment: environment.label }} to start agent conversations.`}
         </Text>
       ) : null}
-      {[...scopes].map(([sourceProjectId, scope]) => (
-        <AgentScope
-          key={sourceProjectId ?? "global"}
-          environmentId={environment.environmentId}
-          sourceProjectId={sourceProjectId}
-          label={environments.length > 1 ? `${scope.label} · ${environment.label}` : scope.label}
-          available={scope.available}
-          supported={environment.serverConfig?.agentConversations === true}
-          archived={archived}
-        />
-      ))}
+      {catalog.error ? (
+        <Pressable accessibilityRole="button" onPress={catalog.refresh} className="px-4 py-2">
+          <Text accessibilityRole="alert" className="text-sm text-destructive">
+            {catalog.error}
+          </Text>
+          <Text className="text-sm text-primary">{gt`Try again`}</Text>
+        </Pressable>
+      ) : catalog.isPending && !catalog.data ? (
+        <Text className="px-4 py-2 text-sm text-foreground-muted">{gt`Loading agents…`}</Text>
+      ) : catalog.data?.groups.every((group) => !group.error && !group.agents.length) &&
+        !allThreads.some(
+          (thread) => thread.environmentId === environment.environmentId && thread.agent,
+        ) ? (
+        <Text className="px-4 py-2 text-sm text-foreground-muted">{gt`No agents are configured in this environment. Add agents in the web or desktop app, then return here.`}</Text>
+      ) : null}
+      {archive.error ? (
+        <Text accessibilityRole="alert" className="px-4 text-sm text-destructive">
+          {archive.error}
+        </Text>
+      ) : null}
+      {[...scopes].map(([sourceProjectId, scope]) => {
+        const label = scope.label;
+        return (
+          <AgentScope
+            key={sourceProjectId ?? "global"}
+            environmentId={environment.environmentId}
+            sourceProjectId={sourceProjectId}
+            label={showEnvironmentLabel ? `${label} · ${environment.label}` : label}
+            group={scope.available ? groups.get(sourceProjectId) : undefined}
+            canOperate={canOperate && supported}
+            threads={allThreads}
+            refreshArchive={archive.refresh}
+          />
+        );
+      })}
     </View>
   );
 }

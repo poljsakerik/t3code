@@ -1,3 +1,4 @@
+import type { WorkflowReviewFinding } from "@t3tools/contracts/verifiedWorkflow";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {

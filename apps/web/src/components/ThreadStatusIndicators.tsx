@@ -209,7 +209,7 @@ export function useThreadDisplayedPullRequest(
     true,
     thread?.pullRequests,
     thread?.branchPullRequest,
-    thread?.projectId,
+    thread?.projectId ?? undefined,
   );
   const currentLink = supportsLinks
     ? resolveThreadCurrentPullRequestLink(thread?.pullRequests ?? [])
@@ -217,7 +217,7 @@ export function useThreadDisplayedPullRequest(
   const pr = linkedStatus?.pr ?? (currentLink === null ? branchPr : null);
   const badge = useSharedThreadPullRequestBadge(
     environmentId,
-    thread?.projectId,
+    thread?.projectId ?? undefined,
     supportsLinks ? thread?.pullRequests : undefined,
   );
   return {
@@ -1255,7 +1255,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     leaseLiveStatus,
     thread.pullRequests,
     thread.branchPullRequest,
-    thread.projectId,
+    thread.projectId ?? undefined,
   );
   const gitStatus = useEnvironmentQuery(
     leaseLiveStatus &&
@@ -1443,12 +1443,12 @@ export function ThreadSearchPullRequestNumber({
     enabled && matched,
     thread.pullRequests,
     thread.branchPullRequest,
-    thread.projectId,
+    thread.projectId ?? undefined,
   );
   const m = useMessages();
   const badge = useSharedThreadPullRequestBadge(
     thread.environmentId,
-    thread.projectId,
+    thread.projectId ?? undefined,
     matched && supportsMultiplePullRequests ? thread.pullRequests : undefined,
   );
   if (!matched) return null;

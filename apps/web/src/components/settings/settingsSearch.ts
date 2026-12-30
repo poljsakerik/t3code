@@ -1435,11 +1435,11 @@ const SETTINGS_ROWS = [
   },
   {
     id: "exclusive-device-access",
-    title: "One thread per device",
+    title: msg("One thread per device"),
     to: "/settings/devices",
     targetId: "devices",
     searchTerms: [
-      "exclusive queue wait lock share simulator emulator agents threads parallel busy",
+      msg("exclusive queue wait lock share simulator emulator agents threads parallel busy"),
     ],
   },
   {

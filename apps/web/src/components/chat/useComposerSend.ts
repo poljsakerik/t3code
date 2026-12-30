@@ -1072,6 +1072,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
+    const isAgentConversation = activeThread.agent !== undefined;
     if (!activeProject && !isAgentConversation) {
       toastManager.add(
         stackedThreadToast({
@@ -1107,6 +1108,7 @@ export function useComposerSend(input: ComposerSendInput) {
     } = sendSnapshot;
     let projectIsGitRepo = knownIsGitRepo;
     if (
+      activeProject &&
       knownIsGitRepo === undefined &&
       readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
         .worktreeLaunchWithoutBaseRef !== true &&
@@ -1143,7 +1145,9 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
     }
-    const plainProjectBaseBranch = readWorktreeBaseBranch(activeProject);
+    const plainProjectBaseBranch = activeProject
+      ? readWorktreeBaseBranch(activeProject)
+      : undefined;
     const {
       missingWorktreeBaseBranch,
       baseBranchForWorktree,
@@ -1178,7 +1182,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (prepareWorktree || multipleModelSelections !== null) {
+    if (activeProject && (prepareWorktree || multipleModelSelections !== null)) {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1623,6 +1627,12 @@ export function useComposerSend(input: ComposerSendInput) {
     writeToEditor("");
 
     const title = deriveComposerSendTitle(sendSnapshot, m);
+    const interactionMode =
+      draftThread?.workflowProfileId !== undefined
+        ? "plan"
+        : activeThread.workflow
+          ? activeThread.interactionMode
+          : DEFAULT_INTERACTION_MODE;
     const threadCreateModelSelection = createModelSelection(
       ctxSelectedModelSelection.instanceId,
       ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
@@ -1639,7 +1649,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ? { branch: localCheckoutBranchMismatch.currentBranch }
           : {}),
         runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
+        interactionMode,
       });
       if (settingsResult._tag === "Failure") {
         failure = settingsResult;
@@ -1678,7 +1688,7 @@ export function useComposerSend(input: ComposerSendInput) {
           },
           modelSelection: ctxSelectedModelSelection,
           runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
+          interactionMode,
           waitForSession: true,
         },
       });
@@ -1692,7 +1702,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (failure === null && turnAttachmentsResult._tag === "Success") {
       const sendGroup = draftSendGroup(draftThread?.group, environmentId);
       const bootstrap =
-        isLocalDraftThread || prepareWorktree
+        activeProject && (isLocalDraftThread || prepareWorktree)
           ? {
               ...(isLocalDraftThread
                 ? {
@@ -1701,7 +1711,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       title,
                       modelSelection: threadCreateModelSelection,
                       runtimeMode,
-                      interactionMode: DEFAULT_INTERACTION_MODE,
+                      interactionMode,
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       ...(draftThread?.workflowProfileId === undefined
@@ -1766,7 +1776,7 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           titleSeed: title,
           runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
+          interactionMode,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
@@ -1776,7 +1786,7 @@ export function useComposerSend(input: ComposerSendInput) {
         },
       });
       const startPromise = finishProjectCheck ? launch.finally(finishProjectCheck) : launch;
-      if (backgroundThreadRef) {
+      if (backgroundThreadRef && activeProject) {
         try {
           backgroundDraftOpened = Boolean(
             await handleNewThread(
@@ -1804,12 +1814,14 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
-        const skillRefresh = skillReloadRefresh({
-          prompt: trimmed,
-          environmentId,
-          instanceId: ctxSelectedModelSelection.instanceId,
-          cwd: activeThread.worktreePath ?? activeProject.workspaceRoot,
-        });
+        const skillRefresh =
+          activeProject &&
+          skillReloadRefresh({
+            prompt: trimmed,
+            environmentId,
+            instanceId: ctxSelectedModelSelection.instanceId,
+            cwd: activeThread.worktreePath ?? activeProject.workspaceRoot,
+          });
         if (skillRefresh) void refreshProviders(skillRefresh);
         if (checkoutPullRequestUrl) {
           linkCheckoutPullRequest(

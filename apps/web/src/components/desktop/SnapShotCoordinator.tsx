@@ -590,7 +590,7 @@ function useRememberLastUsedProject(route: ThreadRouteTarget | null) {
     return draft ? scopedProjectKey(draft) : null;
   });
   const projectKey =
-    routeThreadRef && workspace
+    routeThreadRef && workspace?.projectId != null
       ? scopedProjectKey({
           environmentId: routeThreadRef.environmentId,
           projectId: workspace.projectId,

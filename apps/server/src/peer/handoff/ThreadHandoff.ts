@@ -427,6 +427,11 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
     requested: ProjectId | undefined,
   ) {
+    if (thread.projectId === null)
+      return yield* new ThreadHandoffError({
+        reason: "refused",
+        message: "Agent conversations cannot move between environments.",
+      });
     if (
       thread.worktreePath !== null &&
       (yield* managedFolders.isScratchProject(thread.projectId)) &&
@@ -784,6 +789,11 @@ const make = Effect.gen(function* () {
     const scope = scopeFor(thread);
     let replaceBundle = false;
     const attempt = Effect.gen(function* () {
+      if (thread.projectId === null)
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "Agent conversations cannot move between environments.",
+        });
       const projectId =
         handoff.sentScratch !== undefined
           ? undefined
@@ -1241,6 +1251,12 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const sourceProjectId = records.thread.projectId;
+      if (sourceProjectId === null)
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "Agent conversations cannot move between environments.",
+        });
       const listed = yield* links.list.pipe(
         Effect.mapError(
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
@@ -1248,7 +1264,7 @@ const make = Effect.gen(function* () {
       );
       const cwd =
         records.thread.worktreePath ??
-        (yield* projects.getById(records.thread.projectId).pipe(
+        (yield* projects.getById(sourceProjectId).pipe(
           Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
           Effect.orElseSucceed(() => undefined),
         ));
@@ -1257,7 +1273,7 @@ const make = Effect.gen(function* () {
       const scratch =
         notGit &&
         records.thread.worktreePath !== null &&
-        (yield* managedFolders.isScratchProject(records.thread.projectId));
+        (yield* managedFolders.isScratchProject(sourceProjectId));
       const options = yield* Effect.forEach(
         listed,
         (link) =>
@@ -1287,7 +1303,7 @@ const make = Effect.gen(function* () {
             return yield* inspectRemoteProject(
               scopeFor(records.thread),
               link.environmentId,
-              records.thread.projectId,
+              sourceProjectId,
             ).pipe(
               Effect.map((match) => ({ ...destination, ...match })),
               Effect.catch((error) =>

@@ -66,6 +66,9 @@ function isHeldRun(run: TimelineRun): boolean {
   return run.status === "queued" || (run.status === "cancelled" && run.startedAt == null);
 }
 
+const isWorkflowInternal = (item: TimelineTurnItem): boolean =>
+  item.type === "workflow_instruction" || item.type === "workflow_candidate_message";
+
 export function isOrchestrationV2TurnItemVisible(input: {
   readonly item: TimelineTurnItem;
   readonly runs: ReadonlyArray<TimelineRun>;
@@ -73,6 +76,7 @@ export function isOrchestrationV2TurnItemVisible(input: {
   readonly items: ReadonlyArray<TimelineTurnItem>;
 }): boolean {
   const { item } = input;
+  if (isWorkflowInternal(item)) return false;
   // Runs are in ordinal order, so a streaming item's run is usually the last one.
   const run = item.runId === null ? undefined : input.runs.findLast(({ id }) => id === item.runId);
   if (run?.status === "rolled_back") return false;

@@ -93,11 +93,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
     useThreadSelection();
   const openPullRequest = useOpenPullRequest({
     replace: presentation === "sheet",
-    // Agent conversations have no project, so they have no pull requests.
-    context:
-      selectedThread == null || selectedThread.projectId === null
-        ? undefined
-        : { ...selectedThread, projectId: selectedThread.projectId },
+    context: selectedThread ?? undefined,
   });
   // A tracked repository instead of the thread's own folder: thread-only rows stay off for it.
   const repository = gitRepositoryTargetFromRoute(props.route.params);

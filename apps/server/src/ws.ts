@@ -1,3 +1,6 @@
+import { AgentConversationLauncher } from "./agents/AgentConversationLaunch.ts";
+import { searchAgentSkills } from "./agents/AgentSkills.ts";
+import type { OrchestrationV2ThreadLaunchInput } from "@t3tools/contracts/orchestrationV2";
 import {
   AcpRegistryOperationError,
   type AcpRegistryDisableProviderInput,
@@ -1079,7 +1082,12 @@ export function sameProvidersIgnoringCheckedAt(
 
 /** Agent conversations resolve their own workspace; project launches pass every option through. */
 export function buildThreadLaunchServiceInput(
-  input: OrchestrationV2ThreadLaunchInput,
+  input:
+    | Extract<OrchestrationV2ThreadLaunchInput, { agent: unknown }>
+    | (Omit<
+        Extract<OrchestrationV2ThreadLaunchInput, { projectId: unknown }>,
+        "workspaceStrategy"
+      > & { workspaceStrategy: ThreadLaunchService.ThreadLaunchWorkspaceStrategy }),
 ): ThreadLaunchService.AnyThreadLaunchInput {
   if ("agent" in input)
     return { ...input, createdBy: "user", creationSource: input.creationSource ?? "web" };
@@ -1098,6 +1106,7 @@ export function buildThreadLaunchServiceInput(
     ...(input.workflowProfileId === undefined
       ? {}
       : { workflowProfileId: input.workflowProfileId }),
+    ...(input.group === undefined ? {} : { group: input.group }),
     workspaceStrategy: input.workspaceStrategy,
     ...(input.initialMessage === undefined
       ? {}
@@ -2268,6 +2277,7 @@ export const resolveSearchThreadInput = Effect.fn("ws.orchestrationV2.resolveSea
       .pipe(Effect.option);
     if (Option.isNone(records)) return input;
     const thread = records.value.thread;
+    if (thread.projectId === null) return input;
     const cwd =
       thread.worktreePath ??
       Option.match(
@@ -3336,69 +3346,84 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       };
       return OrchestrationDispatchWsRpcGroup.of({
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
-          Effect.annotateCurrentSpan({
-            "orchestration_v2.command_id": command.commandId,
-            "orchestration_v2.command_type": command.type,
-            "orchestration_v2.thread_id":
-              command.type === "thread.fork" || command.type === "thread.merge_back"
-                ? command.targetThreadId
-                : command.type === "delegated_task.request" ||
-                    command.type === "delegated_task.wake-policy" ||
-                    command.type === "delegated_task.completion-delivery.acknowledge" ||
-                    command.type === "delegated_task.completion-delivery.dispose" ||
-                    command.type === "thread.created.record"
-                  ? command.parentThreadId
-                  : command.threadId,
-            ...(command.type === "thread.fork" || command.type === "thread.merge_back"
-              ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
-              : {}),
-          }).pipe(
-            Effect.andThen(
-              startup
-                .enqueueCommand(
-                  (command.type === "prepared-run.retry"
-                    ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
-                      )
-                  ).pipe(
-                    Effect.provide(intakeContext),
-                    Effect.provideService(
-                      CanRememberProjectApproval,
-                      currentSession.scopes.includes(AuthSettingsWriteScope),
+          (command.type === "thread.create" &&
+            (command.agent !== undefined || command.projectId === null)) ||
+          command.type === "workflow.update" ||
+          (command.type === "message.dispatch" &&
+            (command.agentMcpConnections !== undefined ||
+              command.workflowSkillAllowlist !== undefined ||
+              command.messageKind === "workflow_instruction"))
+            ? Effect.fail(
+                new OrchestrationV2DispatchCommandError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  message: "The server resolves agent definitions and workflow instructions.",
+                }),
+              )
+            : Effect.annotateCurrentSpan({
+                "orchestration_v2.command_id": command.commandId,
+                "orchestration_v2.command_type": command.type,
+                "orchestration_v2.thread_id":
+                  command.type === "thread.fork" || command.type === "thread.merge_back"
+                    ? command.targetThreadId
+                    : command.type === "delegated_task.request" ||
+                        command.type === "delegated_task.wake-policy" ||
+                        command.type === "delegated_task.completion-delivery.acknowledge" ||
+                        command.type === "delegated_task.completion-delivery.dispose" ||
+                        command.type === "thread.created.record"
+                      ? command.parentThreadId
+                      : command.threadId,
+                ...(command.type === "thread.fork" || command.type === "thread.merge_back"
+                  ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
+                  : {}),
+              }).pipe(
+                Effect.andThen(
+                  startup
+                    .enqueueCommand(
+                      (command.type === "prepared-run.retry"
+                        ? threadLaunch.retryPreparation(command)
+                        : ThreadMessageIntake.dispatchCommand(
+                            ThreadManagementService.withCreationProvenance(command, {
+                              createdBy: "user",
+                              creationSource:
+                                ("creationSource" in command
+                                  ? command.creationSource
+                                  : undefined) ?? "web",
+                            }),
+                            {
+                              managesProviders:
+                                currentSession.scopes.includes(AuthProvidersManageScope),
+                            },
+                          )
+                      ).pipe(
+                        Effect.provide(intakeContext),
+                        Effect.provideService(
+                          CanRememberProjectApproval,
+                          currentSession.scopes.includes(AuthSettingsWriteScope),
+                        ),
+                      ),
+                    )
+                    .pipe(
+                      Effect.tap((result) =>
+                        result.replayed ? Effect.void : recordClientCommandAnalytics(command),
+                      ),
+                      Effect.map((result) => ({ sequence: result.sequence })),
+                      Effect.mapError((cause) => {
+                        if (cause._tag === "EnvironmentAuthorizationError") return cause;
+                        const detail = userFacingDispatchErrorMessage(cause);
+                        const code = dispatchErrorCode(detail);
+                        return new OrchestrationV2DispatchCommandError({
+                          commandId: command.commandId,
+                          commandType: command.type,
+                          message: detail ?? "Failed to dispatch orchestration V2 command",
+                          ...(detail === undefined ? {} : { detail }),
+                          ...(code === undefined ? {} : { code }),
+                          cause,
+                        });
+                      }),
                     ),
-                  ),
-                )
-                .pipe(
-                  Effect.tap((result) =>
-                    result.replayed ? Effect.void : recordClientCommandAnalytics(command),
-                  ),
-                  Effect.map((result) => ({ sequence: result.sequence })),
-                  Effect.mapError((cause) => {
-                    if (cause._tag === "EnvironmentAuthorizationError") return cause;
-                    const detail = userFacingDispatchErrorMessage(cause);
-                    const code = dispatchErrorCode(detail);
-                    return new OrchestrationV2DispatchCommandError({
-                      commandId: command.commandId,
-                      commandType: command.type,
-                      message: detail ?? "Failed to dispatch orchestration V2 command",
-                      ...(detail === undefined ? {} : { detail }),
-                      ...(code === undefined ? {} : { code }),
-                      cause,
-                    });
-                  }),
                 ),
-            ),
-          ),
+              ),
       });
     }),
   );
@@ -3435,7 +3460,15 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
     const terminalViewerPrefix = yield* random.uuidV4();
     const terminalViewerId = (metadata: { readonly client: { readonly id: number } }) =>
       `${terminalViewerPrefix}:${metadata.client.id}`;
-    const prepareTerminalLaunch = yield* makePrepareTerminalLaunch(threadManagement.getThreadShell);
+    const prepareTerminalLaunch = yield* makePrepareTerminalLaunch((id) =>
+      threadManagement
+        .getThreadShell(id)
+        .pipe(
+          Effect.map((thread) =>
+            thread?.projectId == null ? null : { ...thread, projectId: thread.projectId },
+          ),
+        ),
+    );
     return TerminalWsRpcGroup.of({
       [WS_METHODS.terminalOpen]: (input) =>
         prepareTerminalLaunch(input).pipe(
@@ -3511,6 +3544,7 @@ const layerWsRpc = (
         const intakeContext = yield* Effect.context<
           | ThreadManagementService.ThreadManagementService
           | ThreadLaunchService.ThreadLaunchService
+          | AgentConversationLauncher
           | FileSystem.FileSystem
           | ServerConfig.ServerConfig
           | ServerSettings.ServerSettingsService
@@ -3776,7 +3810,19 @@ const layerWsRpc = (
           return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
         });
 
+        const workflowConfig = yield* WorkflowConfigService;
+        const agentDefinitions = yield* AgentDefinitionService;
         const handlers = RemainingWsRpcGroup.of({
+          [WS_METHODS.agentSkillsSearch]: (input) => searchAgentSkills(input),
+          [WS_METHODS.agentSkillsInstall]: (input) => agentDefinitions.installSkill(input),
+          [WS_METHODS.agentSkillsRemove]: (input) => agentDefinitions.removeSkill(input),
+          [WS_METHODS.agentDefinitionsCatalog]: (input) => agentDefinitions.catalog(input),
+          [WS_METHODS.agentDefinitionsList]: (input) => agentDefinitions.list(input),
+          [WS_METHODS.agentDefinitionsGet]: (input) => agentDefinitions.get(input),
+          [WS_METHODS.agentDefinitionsCreate]: (input) => agentDefinitions.create(input),
+          [WS_METHODS.agentDefinitionsUpdate]: (input) => agentDefinitions.update(input),
+          [WS_METHODS.workflowsListProfiles]: (input) => workflowConfig.listProfiles(input),
+
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
           [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -3914,15 +3960,20 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input) =>
-            Effect.annotateCurrentSpan({
+          [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input) => {
+            const projectId = "agent" in input ? null : input.projectId;
+            return Effect.annotateCurrentSpan({
               "orchestration_v2.command_id": input.commandId,
-              "orchestration_v2.project_id": input.projectId,
+              "orchestration_v2.project_id": projectId,
             }).pipe(
               Effect.andThen(
                 startup
                   .enqueueCommand(
                     Effect.gen(function* () {
+                      if ("agent" in input)
+                        return yield* ThreadMessageIntake.launchThread(
+                          buildThreadLaunchServiceInput(input),
+                        );
                       const projectCheckStartedAt =
                         input.workspaceStrategy.type === "worktree" &&
                         input.workspaceStrategy.baseRef === undefined
@@ -3937,37 +3988,7 @@ const layerWsRpc = (
                       });
                       return yield* ThreadMessageIntake.launchThread({
                         ...(projectCheckStartedAt && { projectCheckStartedAt }),
-                        commandId: input.commandId,
-                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                        ...(input.reuseExistingThread === undefined
-                          ? {}
-                          : { reuseExistingThread: input.reuseExistingThread }),
-                        projectId: input.projectId,
-                        title: input.title,
-                        ...(input.generateTitle === undefined
-                          ? {}
-                          : { generateTitle: input.generateTitle }),
-                        modelSelection: input.modelSelection,
-                        runtimeMode: input.runtimeMode,
-                        interactionMode: input.interactionMode,
-                        workspaceStrategy,
-                        ...(input.group === undefined ? {} : { group: input.group }),
-                        ...(input.initialMessage === undefined
-                          ? {}
-                          : {
-                              initialMessage: {
-                                ...(input.initialMessage.messageId === undefined
-                                  ? {}
-                                  : { messageId: input.initialMessage.messageId }),
-                                text: input.initialMessage.text,
-                                attachments: input.initialMessage.attachments,
-                                ...(input.initialMessage.context === undefined
-                                  ? {}
-                                  : { context: input.initialMessage.context }),
-                              },
-                            }),
-                        createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
+                        ...buildThreadLaunchServiceInput({ ...input, workspaceStrategy }),
                       });
                     }).pipe(Effect.provide(intakeContext)),
                   )
@@ -3979,7 +4000,8 @@ const layerWsRpc = (
                         : analytics
                             .record("client.thread.started", {
                               ...originProps,
-                              workspaceStrategy: input.workspaceStrategy.type,
+                              workspaceStrategy:
+                                "agent" in input ? "agent" : input.workspaceStrategy.type,
                             })
                             .pipe(
                               Effect.andThen(
@@ -3998,14 +4020,14 @@ const layerWsRpc = (
                       AttachmentClaimError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: cause.message,
                           cause,
                         }),
                       ThreadLaunchError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: "Failed to launch thread",
                           cause,
                           ...(isOrchestratorThreadAlreadyExistsError(cause.cause)
@@ -4015,70 +4037,71 @@ const layerWsRpc = (
                       ServerRuntimeStartupError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: "Failed to launch thread",
                           cause,
                         }),
                       ThreadManagementProviderInstanceDisabledError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: cause.message,
                           cause,
                         }),
                       ThreadLaunchBaseRefError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: cause.message,
                           cause,
                         }),
                       ThreadLaunchBaseRefRequiredError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: cause.message,
                           cause,
                         }),
                       ThreadLaunchBranchExistsError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: cause.message,
                           cause,
                         }),
                       ThreadLaunchBranchConflictError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: cause.message,
                           cause,
                         }),
                       ThreadLaunchNotRepositoryError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: cause.message,
                           cause,
                         }),
                       ThreadLaunchRepositoryUnusableError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: cause.message,
                           cause,
                         }),
                       TaskFolderError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
-                          projectId: input.projectId,
+                          projectId,
                           message: cause.message,
                           cause,
                         }),
                     }),
                   ),
               ),
-            ),
+            );
+          },
           [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
             providerSessionManager.subscribePromptSuggestion(input.threadId),
           [WS_METHODS.workflowsSubscribe]: (input) =>
@@ -4951,6 +4974,18 @@ const layerWsRpc = (
                       }),
                   ),
                 );
+              // Agent conversations keep their files in the agent's own directory.
+              if (thread.thread.projectId === null) {
+                if (thread.thread.agent === undefined) {
+                  return yield* new AssetWorkspaceContextNotFoundError({
+                    resource: input.resource,
+                  });
+                }
+                return yield* issueAssetUrl({
+                  resource: input.resource,
+                  workspaceRoot: thread.thread.agent.directory,
+                });
+              }
               const project = yield* projectService.getById(thread.thread.projectId).pipe(
                 Effect.mapError(
                   (cause) =>

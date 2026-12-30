@@ -1,8 +1,10 @@
+import { T, useGT } from "gt-react";
 import { useAtomRefresh } from "@effect/atom-react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Bot, Folder, Globe, Pencil, Plus, RefreshCw, ArrowUpRight } from "lucide-react";
 import { useId, useState } from "react";
-import type { AgentDefinition, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { AgentDefinition } from "@t3tools/contracts/agentDefinitions";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useProjects } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { projectEnvironment } from "../state/projects";
@@ -21,6 +23,7 @@ interface AgentScope {
 }
 
 function AgentsPage() {
+  const gt = useGT();
   const projects = useProjects();
   const { environments } = useEnvironments();
   const environmentLabels = new Map(
@@ -31,7 +34,7 @@ function AgentsPage() {
   const scopes: AgentScope[] = [
     ...environments.map((environment) => ({
       environmentId: environment.environmentId,
-      label: showEnvironment ? `Global · ${environment.label}` : "Global",
+      label: showEnvironment ? `${gt`Global`} · ${environment.label}` : gt`Global`,
     })),
     ...projects.map((project) => ({
       environmentId: project.environmentId,
@@ -47,16 +50,18 @@ function AgentsPage() {
       <div className="mx-auto w-full max-w-3xl space-y-8">
         <header className="space-y-2">
           <div className="flex items-center justify-between gap-3">
-            <h1 className="text-xl font-semibold tracking-tight">Agents</h1>
+            <h1 className="text-xl font-semibold tracking-tight">
+              <T>Agents</T>
+            </h1>
             {scopes.length > 0 ? (
               <Menu>
                 <MenuTrigger render={<Button size="sm" />}>
                   <Plus aria-hidden className="size-3.5" />
-                  Create agent
+                  <T>Create agent</T>
                 </MenuTrigger>
                 <MenuPopup
                   align="end"
-                  aria-label="Create agent in"
+                  aria-label={gt`Create agent in`}
                   className="max-h-80 overflow-y-auto"
                 >
                   {scopes.map((scope) => (
@@ -77,14 +82,14 @@ function AgentsPage() {
             ) : null}
           </div>
           <p className="text-sm text-muted-foreground">
-            Start a conversation with an agent. Each brings its own instructions and skills.
+            <T>Start a conversation with an agent. Each brings its own instructions and skills.</T>
           </p>
         </header>
         {environments.map((environment) => (
           <AgentCatalog
             key={environment.environmentId}
             environmentId={environment.environmentId}
-            title="Global"
+            title={gt`Global`}
             supported={environment.serverConfig?.agentConversations === true}
             environmentLabel={showEnvironment ? environment.label : null}
           />
@@ -112,7 +117,7 @@ function AgentsPage() {
         ) : null}
         {environments.length === 0 && projects.length === 0 ? (
           <p className="rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
-            Connect to an environment to see its agents.
+            <T>Connect to an environment to see its agents.</T>
           </p>
         ) : null}
       </div>
@@ -166,6 +171,7 @@ function AgentCatalog({
   supported: boolean;
   environmentLabel: string | null;
 }) {
+  const gt = useGT();
   const headingId = useId();
   const start = useStartAgentConversation();
   const [pending, setPending] = useState<string | null>(null);
@@ -200,7 +206,11 @@ function AgentCatalog({
           variant="ghost"
           onClick={catalog.refresh}
           disabled={catalog.isPending}
-          aria-label={`Refresh ${title} agents${environmentLabel ? ` on ${environmentLabel}` : ""}`}
+          aria-label={
+            environmentLabel
+              ? gt`Refresh ${{ title }} agents on ${{ environment: environmentLabel }}`
+              : gt`Refresh ${{ title }} agents`
+          }
         >
           <RefreshCw aria-hidden className="size-3.5" />
         </Button>
@@ -218,7 +228,7 @@ function AgentCatalog({
           role="status"
           className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground"
         >
-          Loading agents…
+          <T>Loading agents…</T>
         </p>
       ) : null}
       {agents.length > 0 ? (
@@ -251,9 +261,11 @@ function AgentCatalog({
       ) : null}
       {catalog.isSuccess && agents.length === 0 ? (
         <div className="rounded-lg border border-dashed px-5 py-8">
-          <h3 className="text-sm font-medium">Your first agent</h3>
+          <h3 className="text-sm font-medium">
+            <T>Your first agent</T>
+          </h3>
           <p className="mt-1 max-w-md text-sm text-muted-foreground">
-            Give an agent instructions and skills you want to use across conversations.
+            <T>Give an agent instructions and skills you want to use across conversations.</T>
           </p>
           <Button
             size="sm"
@@ -262,7 +274,7 @@ function AgentCatalog({
             onClick={() => setEditor({ agent: null })}
           >
             <Plus className="size-3.5" />
-            Create agent
+            <T>Create agent</T>
           </Button>
         </div>
       ) : null}
@@ -301,6 +313,7 @@ function AgentRow({
   pending: boolean;
   disabled: boolean;
 }) {
+  const gt = useGT();
   const needsModel = agent.configurationPath === null;
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 px-4 py-4 sm:flex-nowrap sm:px-5">
@@ -311,16 +324,21 @@ function AgentRow({
         <h3 className="truncate text-sm font-medium">{agent.name}</h3>
         <p className="text-xs leading-relaxed text-muted-foreground">
           {needsModel
-            ? "Add a model in agent.ts to start chatting."
+            ? gt`Add a model in agent.ts to start chatting.`
             : !supported
-              ? "Update this environment to start conversations."
+              ? gt`Update this environment to start conversations.`
               : parentName
-                ? `Inherits from ${parentName}`
-                : "Ready to chat"}
+                ? gt`Inherits from ${{ name: parentName }}`
+                : gt`Ready to chat`}
         </p>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        <Button size="icon-sm" variant="ghost" onClick={onEdit} aria-label={`Edit ${agent.name}`}>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          onClick={onEdit}
+          aria-label={gt`Edit ${{ name: agent.name }}`}
+        >
           <Pencil aria-hidden className="size-3.5" />
         </Button>
         <Button
@@ -328,9 +346,9 @@ function AgentRow({
           variant="outline"
           disabled={needsModel || !supported || disabled}
           onClick={onStart}
-          aria-label={`Start conversation with ${agent.name}`}
+          aria-label={gt`Start conversation with ${{ name: agent.name }}`}
         >
-          {pending ? "Starting…" : "Chat"}
+          {pending ? gt`Starting…` : gt`Chat`}
           <ArrowUpRight aria-hidden className="size-3.5" />
         </Button>
       </div>

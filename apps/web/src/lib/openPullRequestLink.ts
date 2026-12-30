@@ -124,7 +124,8 @@ export function useOpenChangeRequestLink(
             ? readThreadShell(clickedThreadRef)?.projectId
             : undefined) ??
           projectId ??
-          commitThread?.projectId,
+          commitThread?.projectId ??
+          undefined,
         primaryEnvironmentId,
         lendHostProject: resolvedPanelRef !== undefined,
       });

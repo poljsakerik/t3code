@@ -34,7 +34,7 @@ export function busyThreadsInCheckout<T extends CheckoutThread>(input: {
     if ((thread.activityRunStatus ?? null) === null) return false;
     const { worktreePath } = thread;
     return worktreePath === null
-      ? input.projectIds.has(thread.projectId)
+      ? thread.projectId !== null && input.projectIds.has(thread.projectId)
       : input.checkoutPaths.some((checkoutPath) => samePath(worktreePath, checkoutPath));
   });
 }

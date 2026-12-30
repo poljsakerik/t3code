@@ -3,11 +3,11 @@ import * as Path from "effect/Path";
 import {
   AgentMcpConnection,
   AgentMcpConnections,
-  ProviderInstanceId,
   AgentDefinitionError,
   ResolvedAgentDefinition,
   type AgentDefinition,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentDefinitions";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { discoverAgent } from "@t3tools/eve/discover";
 import { loadAgentConfiguration, loadAgentModule } from "@t3tools/eve/load-module";
 import * as Effect from "effect/Effect";
@@ -70,10 +70,10 @@ export const loadAgentDefinition = Effect.fn("loadAgentDefinition")(
     }
     const connectionExports: Record<string, unknown> = {};
     for (const connection of manifest.connections) {
-      if (connection.name === "t3-code")
+      if (connection.name === "t3-code" || connection.name === "t3-code-direct")
         return yield* new AgentDefinitionError({
           path: connection.logicalPath,
-          message: "The MCP connection name t3-code is reserved for T3's runner.",
+          message: `The MCP connection name ${connection.name} is reserved for T3's runner.`,
         });
       const connectionExport = yield* Effect.tryPromise({
         try: () => loadAgentModule(manifest.agentRoot, connection.logicalPath),

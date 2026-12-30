@@ -87,4 +87,39 @@ describe("V2 preview upgrade", () => {
       assert.ok(columns.some((column) => column.name === "auto_settle_disabled_at"));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect.each([57, 80])("upgrades the fork's agent conversations from migration %i", (id) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: id - 1 });
+      // Existing fork databases have already made this column nullable and can contain
+      // conversations whose agent is their only owner.
+      yield* sql`ALTER TABLE orchestration_v2_projection_threads ALTER COLUMN project_id DROP NOT NULL`;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+        VALUES ('agent-thread', NULL, 'Writer', 'codex', 'approval-required', 'default',
+          '2026-09-15T00:00:00.000Z', '2026-09-15T00:00:00.000Z',
+          '{"id":"agent-thread","projectId":null,"agent":{"owner":{"name":"Writer"}}}')`;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${id}, 'AgentConversations')`;
+      yield* runMigrations();
+      const columns = yield* sql<{
+        readonly name: string;
+        readonly notnull: number;
+      }>`PRAGMA table_info(orchestration_v2_projection_threads)`;
+      assert.equal(columns.find((column) => column.name === "project_id")?.notnull, 0);
+      const [conversation] = yield* sql<{ readonly owner: string }>`
+        SELECT json_extract(payload_json, '$.agent.owner.name') AS owner
+        FROM orchestration_v2_projection_threads WHERE thread_id = 'agent-thread' AND project_id IS NULL
+      `;
+      assert.equal(conversation?.owner, "Writer");
+      const history = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+        SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
+      `;
+      assert.deepStrictEqual(
+        history.map((row) => [row.migration_id, row.name] as const),
+        migrationManifest,
+      );
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });

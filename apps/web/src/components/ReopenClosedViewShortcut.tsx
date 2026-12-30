@@ -264,9 +264,10 @@ export function ReopenClosedViewShortcut() {
     const thread = globalPullRequests || globalIssues || workflowRun ? null : readThreadShell(ref);
     if (!workflowRun) {
       const owner = thread ?? drafts.getDraftThreadByRef(ref) ?? familyRow(ownerFamilies, ref);
-      const project = owner
-        ? readProject(scopeProjectRef(ref.environmentId, owner.projectId))
-        : null;
+      const project =
+        owner && owner.projectId !== null
+          ? readProject(scopeProjectRef(ref.environmentId, owner.projectId))
+          : null;
       if (
         !(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))
       ) {

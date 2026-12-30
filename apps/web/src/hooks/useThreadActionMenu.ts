@@ -82,8 +82,10 @@ export async function newThreadOnBranch(
   handleNewThread: NewThreadHandler,
   m: M,
 ) {
+  const { projectId } = thread;
+  if (projectId === null) return;
   const result = await settlePromise(() =>
-    handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
+    handleNewThread(scopeProjectRef(thread.environmentId, projectId), {
       branch: thread.branch,
       worktreePath: thread.worktreePath,
       envMode: thread.worktreePath ? "worktree" : "local",
@@ -161,7 +163,7 @@ export function useThreadActionMenu(input: {
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
-      titleRegeneration: configLoaded,
+      titleRegeneration: configLoaded && !thread.agent,
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
@@ -172,6 +174,7 @@ export function useThreadActionMenu(input: {
       {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
         canTriage: threadTriagePermitted(threadRef.environmentId),
+        agentConversation: thread.agent !== undefined,
         canFind: onFind !== undefined,
         // With Labs off, an open window still offers its way back.
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
@@ -190,9 +193,11 @@ export function useThreadActionMenu(input: {
         supports,
         snoozePresets,
         canShareWithGuest,
-        canMoveWorkspace: canMoveThreadWorkspace(thread),
+        canMoveWorkspace: !thread.agent && canMoveThreadWorkspace(thread),
         canContinueElsewhere:
-          threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
+          !thread.agent &&
+          threadCanStartHandoff(thread.handoff) &&
+          readCanMoveThreads(threadRef.environmentId),
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },

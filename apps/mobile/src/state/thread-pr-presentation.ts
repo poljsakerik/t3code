@@ -433,6 +433,7 @@ export function knownPullRequestSummary(
     }
   }
   for (const thread of threads) {
+    if (thread.projectId === null) continue;
     for (const link of thread.pullRequests) {
       if (link.source === "stack-dismissed") continue;
       const snapshot = link.snapshot;

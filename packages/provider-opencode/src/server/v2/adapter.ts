@@ -427,7 +427,7 @@ interface SteerAdmission {
 type Rule = Permission.Rule;
 type RulesPolicy = Pick<
   ProviderAdapter.ProviderAdapterRuntimePolicy,
-  "runtimeMode" | "interactionMode" | "workspace"
+  "runtimeMode" | "interactionMode" | "workspace" | "workflowSkillAllowlist"
 >;
 type NativeForm = EventOf<"form.created">["data"]["form"];
 
@@ -551,6 +551,16 @@ const sessionRules = (
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
   ...(userTools.denyNativeBrowser ? [rule("browser", "deny")] : []),
   ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
+  ...(policy.workflowSkillAllowlist === undefined
+    ? []
+    : [
+        rule("skill", "deny"),
+        ...policy.workflowSkillAllowlist.map((name): Rule => ({
+          action: "skill",
+          resource: name,
+          effect: "allow",
+        })),
+      ]),
   // Skills the user switched off follow every allow, including saved grants.
   ...userTools.disabledSkills.map((name): Rule => ({
     action: "skill",
@@ -6441,8 +6451,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const skillsMentioned = Effect.fnUntraced(function* (
       location: { readonly directory: string },
       text: string,
+      policy: RulesPolicy,
     ) {
-      const mentions = skillMentions(userTextOfExpandedCitations(text));
+      const mentions = skillMentions(userTextOfExpandedCitations(text)).filter(
+        (name) =>
+          policy.workflowSkillAllowlist === undefined ||
+          policy.workflowSkillAllowlist.includes(name),
+      );
       if (mentions.length === 0) return [];
       const known = yield* listSkills(location);
       if (mentions.some((name) => !known.has(name))) {
@@ -6625,6 +6640,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const skills = yield* skillsMentioned(
         location,
         turnInput.message.text.slice(turnInput.inlineContextLength),
+        turnInput.runtimePolicy,
       );
       const images = yield* promptImages(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
@@ -7074,6 +7090,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const skills = yield* skillsMentioned(
               { directory: directoryOf(turn.input.runtimePolicy.cwd) },
               steerInput.message.text,
+              state.policy,
             );
             return { images, messageText, skills };
           }).pipe(
@@ -7678,6 +7695,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   return ProviderAdapter.ProviderAdapter.of({
     instanceId,
     driver,
+    workflowSkillIsolation: "native",
     getCapabilities: Effect.fn("OpencodeAdapter.getCapabilities")(function () {
       return Effect.succeed({
         ...OpenCode2ProviderCapabilities,

@@ -1175,7 +1175,7 @@ export const layer = Layer.effect(
         RETURNING task_id
       `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
       const shell = yield* threadManagement.getThreadShell(threadId);
-      if (shell === null) return yield* finished;
+      if (shell?.projectId == null) return yield* finished;
       const thread = { projectId: shell.projectId, threadId };
       const readMessageRunId = threadManagement
         .getProjectThreadRecords(thread, ["messages"], { messageIds: [messageId] })

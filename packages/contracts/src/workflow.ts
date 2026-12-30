@@ -1,6 +1,4 @@
 import * as Schema from "effect/Schema";
-import { ModelSelection } from "./modelSelection.ts";
-import { AgentSkillName, ResolvedAgentDefinition } from "./agentDefinitions.ts";
 
 import { IssueRef } from "./issue.ts";
 import { PullRequestRef } from "./pullRequest.ts";

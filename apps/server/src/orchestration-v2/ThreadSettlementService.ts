@@ -1,4 +1,3 @@
-import { requireProjectId } from "../project/requireProjectId.ts";
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
@@ -589,7 +588,7 @@ export const make = Effect.gen(function* () {
           thread.branchPullRequest != null,
       );
     const [lookup] = lookupCandidates;
-    if (threadId !== undefined && lookup !== undefined) {
+    if (threadId !== undefined && lookup?.projectId != null) {
       // The checkout belongs to the thread, but its pull request can belong to another project.
       const reference = lookup.linkedPullRequest ?? lookup.branchPullRequest;
       const projectIds = [lookup.projectId];
@@ -751,7 +750,7 @@ export const make = Effect.gen(function* () {
             { cwd, branch: thread.branch },
             { refresh: true },
           );
-          const project = projects.get(thread.projectId);
+          const project = thread.projectId === null ? undefined : projects.get(thread.projectId);
           if (current?.state === "open" && project !== undefined) {
             const repositoryIdentity = yield* repositoryIdentities
               .resolve(project.workspaceRoot, { refresh: true })
@@ -949,7 +948,7 @@ export const make = Effect.gen(function* () {
       const queued = yield* projections.getThread(threadId);
       if (queued.deletedAt !== null || queued.settledOverride !== "settled") return yield* dequeue;
       const worktreePath = queued.worktreePath;
-      if (worktreePath === null) return yield* dequeue;
+      if (worktreePath === null || queued.projectId === null) return yield* dequeue;
       // A held script tears down the worktree that held it, never the one its thread moved to.
       if (heldIn !== undefined && heldIn !== worktreePath) return yield* dequeue;
       // A move drops the queued row in its own write; a waiting run still finds it in memory.
@@ -972,7 +971,7 @@ export const make = Effect.gen(function* () {
       // Recheck after worktree I/O; only live, settled threads may run scripts.
       const thread = yield* projections.getThread(threadId);
       if (thread.deletedAt !== null || thread.settledOverride !== "settled") return yield* dequeue;
-      if (thread.worktreePath !== worktreePath) return yield* dequeue;
+      if (thread.projectId === null || thread.worktreePath !== worktreePath) return yield* dequeue;
       const settledAt = thread.settledAt;
       const settledAtMs = toMillis(settledAt);
       if (settledAt === null || settledAtMs === null) return yield* dequeue;

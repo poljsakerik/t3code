@@ -46,7 +46,9 @@ export function threadPullRequestCountLabel(
     : msg`${select({ term }, { mr: "Merge requests", cr: "Change requests", other: "Pull requests" })}: ${{ count: badge.others + 1 }}`;
 }
 
-type ProjectThread = Parameters<typeof threadPullRequestsOf>[0] & { readonly projectId: string };
+type ProjectThread = Parameters<typeof threadPullRequestsOf>[0] & {
+  readonly projectId: string | null;
+};
 
 const linkedKeysByThreads = new WeakMap<object, ReadonlySet<string>>();
 const branchPullRequestKeys = new WeakMap<object, string | null>();
@@ -69,10 +71,12 @@ export function isBranchPullRequestLinkedElsewhere(
   thread: ProjectThread & { readonly worktreePath: string | null },
   pr: { readonly url: string; readonly number: number },
 ): boolean {
+  if (thread.projectId === null) return false;
   let linked = linkedKeysByThreads.get(threads);
   if (linked === undefined) {
     const keys = new Set<string>();
     for (const other of threads) {
+      if (other.projectId === null) continue;
       for (const link of threadPullRequestsOf(other)) {
         if (link.source === "stack" || link.source === "stack-dismissed") continue;
         keys.add(`${other.projectId}#${link.number}`);

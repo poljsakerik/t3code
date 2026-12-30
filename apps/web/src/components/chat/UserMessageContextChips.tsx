@@ -212,7 +212,7 @@ function UserMessagePullRequestContextChip(props: {
     <PullRequestChip
       metadata={metadata}
       environmentId={activeThreadEnvironmentId}
-      projectId={threadRef ? readThreadShell(threadRef)?.projectId : undefined}
+      projectId={threadRef ? (readThreadShell(threadRef)?.projectId ?? undefined) : undefined}
       label={reviewCommentContextLabel(props.record, messages)}
       kindLabel={pullRequestContextKindLabel(props.record, messages)}
       kind={props.kind}

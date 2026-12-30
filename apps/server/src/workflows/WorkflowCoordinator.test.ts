@@ -3,24 +3,32 @@ import type {
   OrchestrationV2ServerCommand,
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
   ThreadWorkflowState,
   WorkflowCheckResult,
   WorkflowReviewResult,
-} from "@t3tools/contracts";
-import { ProviderInstanceId, PlanId, RunId, ThreadId, WorkflowReview } from "@t3tools/contracts";
+} from "@t3tools/contracts/verifiedWorkflow";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { PlanId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WorkflowReview } from "@t3tools/contracts/verifiedWorkflow";
 
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
-import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
-import { ProcessRunner } from "../processRunner.ts";
-import { allWorkflowReviewsApprove, evaluateWorkflowFailure, live } from "./WorkflowCoordinator.ts";
+
+import type { ProcessRunner } from "../processRunner.ts";
+import {
+  allWorkflowReviewsApprove,
+  evaluateWorkflowFailure,
+  start,
+  type WorkflowThreads,
+} from "./WorkflowCoordinator.ts";
 
 const encodeReview = Schema.encodeEffect(Schema.fromJsonString(WorkflowReview));
 
@@ -155,12 +163,7 @@ describe.each(
         };
         let started = startup !== "unstarted";
         const completed = new Set<ThreadId>(completedAtStartup ? reviewerIds : []);
-        const threads = Layer.mock(ThreadManagementService)({
-          getShellSnapshot: () =>
-            Effect.succeed({
-              threads: [{ id: parentId, workflow: current }],
-              archivedThreads: [],
-            } as unknown as OrchestrationV2ThreadShellSnapshot),
+        const threads: WorkflowThreads = {
           getThreadProjection: (id) =>
             Effect.gen(function* () {
               const projection =
@@ -233,6 +236,7 @@ describe.each(
                   started = true;
                   yield* Queue.offer(events, {
                     type: "thread.workflow-updated",
+                    payload: { id: parentId, workflow: command.workflow },
                     threadId: parentId,
                   } as OrchestrationV2DomainEvent);
                 }
@@ -248,8 +252,8 @@ describe.each(
               return { sequence: 1, storedEvents: [] };
             }),
           streamDomainEvents: Stream.fromQueue(events),
-        });
-        const processes = Layer.mock(ProcessRunner)({
+        };
+        const processes: ProcessRunner["Service"] = {
           run: () =>
             Effect.succeed({
               stdout: "",
@@ -261,48 +265,46 @@ describe.each(
               stdoutInvalidUtf8: false,
               stderrInvalidUtf8: false,
             }),
-        });
+        };
+        yield* start(threads, processes, [parentId]);
+        if (startup === "unstarted") {
+          const resumed = yield* Queue.take(commands);
+          assert.equal(resumed.type, "workflow.update");
+          assert.isTrue(resumed.commandId.endsWith(":resume-reviewers"));
+        }
+        // Existing reviewer runs are collected without dispatching another turn.
+        for (let index = 0; index < 2; index++) yield* Queue.take(reads);
+        if (!completedAtStartup) {
+          completed.add(reviewerIds[0]!);
+          yield* Queue.offer(events, {
+            type: "run.updated",
+            threadId: reviewerIds[0]!,
+          } as OrchestrationV2DomainEvent);
+          const progress = yield* Queue.take(commands);
+          assert.equal(progress.type, "workflow.update");
+          assert.equal(current.status, "reviewing");
+          assert.deepEqual(
+            current.reviews.map((review) => review.status),
+            ["completed", "running"],
+          );
 
-        yield* Effect.gen(function* () {
-          if (startup === "unstarted") {
-            const resumed = yield* Queue.take(commands);
-            assert.equal(resumed.type, "workflow.update");
-            assert.isTrue(resumed.commandId.endsWith(":resume-reviewers"));
+          completed.add(reviewerIds[1]!);
+          yield* Queue.offer(events, {
+            type: "message.updated",
+            threadId: reviewerIds[1]!,
+          } as OrchestrationV2DomainEvent);
+        }
+        yield* Queue.take(commands);
+        assert.equal(current.status, verdict === "approve" ? "done" : "revising");
+        assert.isTrue(current.reviews.every((review) => review.status === "completed"));
+        if (verdict === "request_changes") {
+          const repair = yield* Queue.take(commands);
+          assert.equal(repair.type, "message.dispatch");
+          if (repair.type === "message.dispatch") {
+            assert.include(repair.text, "Repair the regression");
+            assert.deepEqual(repair.modelSelection, workflow.profile!.implementer.modelSelection);
           }
-          // Existing reviewer runs are collected without dispatching another turn.
-          for (let index = 0; index < 2; index++) yield* Queue.take(reads);
-          if (!completedAtStartup) {
-            completed.add(reviewerIds[0]!);
-            yield* Queue.offer(events, {
-              type: "run.updated",
-              threadId: reviewerIds[0]!,
-            } as OrchestrationV2DomainEvent);
-            const progress = yield* Queue.take(commands);
-            assert.equal(progress.type, "workflow.update");
-            assert.equal(current.status, "reviewing");
-            assert.deepEqual(
-              current.reviews.map((review) => review.status),
-              ["completed", "running"],
-            );
-
-            completed.add(reviewerIds[1]!);
-            yield* Queue.offer(events, {
-              type: "message.updated",
-              threadId: reviewerIds[1]!,
-            } as OrchestrationV2DomainEvent);
-          }
-          yield* Queue.take(commands);
-          assert.equal(current.status, verdict === "approve" ? "done" : "revising");
-          assert.isTrue(current.reviews.every((review) => review.status === "completed"));
-          if (verdict === "request_changes") {
-            const repair = yield* Queue.take(commands);
-            assert.equal(repair.type, "message.dispatch");
-            if (repair.type === "message.dispatch") {
-              assert.include(repair.text, "Repair the regression");
-              assert.deepEqual(repair.modelSelection, workflow.profile!.implementer.modelSelection);
-            }
-          }
-        }).pipe(Effect.provide(live.pipe(Layer.provide(Layer.mergeAll(threads, processes)))));
+        }
       }),
   );
 });
@@ -311,12 +313,7 @@ it.effect("marks workflow launch failures as needs-human without launching a rep
   Effect.gen(function* () {
     const threadId = ThreadId.make("workflow-launch-failed");
     const commands = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
-    const threads = Layer.mock(ThreadManagementService)({
-      getShellSnapshot: () =>
-        Effect.succeed({
-          threads: [{ id: threadId, workflow }],
-          archivedThreads: [],
-        } as unknown as OrchestrationV2ThreadShellSnapshot),
+    const threads: WorkflowThreads = {
       getThreadProjection: () =>
         Effect.succeed({
           thread: { id: threadId, workflow },
@@ -338,8 +335,8 @@ it.effect("marks workflow launch failures as needs-human without launching a rep
         return Queue.offer(commands, command).pipe(Effect.as({ sequence: 1, storedEvents: [] }));
       },
       streamDomainEvents: Stream.never,
-    });
-    const processes = Layer.mock(ProcessRunner)({
+    };
+    const processes: ProcessRunner["Service"] = {
       run: () =>
         Effect.succeed({
           stdout: "",
@@ -351,15 +348,14 @@ it.effect("marks workflow launch failures as needs-human without launching a rep
           stdoutInvalidUtf8: false,
           stderrInvalidUtf8: false,
         }),
-    });
-    yield* Effect.gen(function* () {
-      const result = yield* Queue.take(commands);
-      assert.equal(result.type, "workflow.update");
-      if (result.type !== "workflow.update") return;
-      assert.equal(result.workflow.status, "needs_human");
-      assert.include(result.workflow.terminalReason ?? "", "Could not start reviewers");
-      assert.isEmpty(result.workflow.reviews);
-    }).pipe(Effect.provide(live.pipe(Layer.provide(Layer.mergeAll(threads, processes)))));
+    };
+    yield* start(threads, processes, [threadId]);
+    const result = yield* Queue.take(commands);
+    assert.equal(result.type, "workflow.update");
+    if (result.type !== "workflow.update") return;
+    assert.equal(result.workflow.status, "needs_human");
+    assert.include(result.workflow.terminalReason ?? "", "Could not start reviewers");
+    assert.isEmpty(result.workflow.reviews);
   }),
 );
 
@@ -375,12 +371,7 @@ it.effect("keeps a refined plan in planning until the refinement run settles", (
     }>();
     let refinementStatus = "running";
     let readCount = 0;
-    const threads = Layer.mock(ThreadManagementService)({
-      getShellSnapshot: () =>
-        Effect.succeed({
-          threads: [{ id: threadId, workflow: planning }],
-          archivedThreads: [],
-        } as unknown as OrchestrationV2ThreadShellSnapshot),
+    const threads: WorkflowThreads = {
       getThreadProjection: () =>
         Effect.gen(function* () {
           const projection = {
@@ -409,17 +400,16 @@ it.effect("keeps a refined plan in planning until the refinement run settles", (
           readCount,
         }).pipe(Effect.as({ sequence: 1, storedEvents: [] })),
       streamDomainEvents: Stream.fromQueue(events),
-    });
-    const processes = Layer.mock(ProcessRunner)({ run: () => Effect.die("No checks expected") });
-    yield* Effect.gen(function* () {
-      // The startup pass sees the earlier run's plan while the refinement runs.
-      yield* Queue.take(reads);
-      refinementStatus = "completed";
-      yield* Queue.offer(events, {
-        type: "plan.updated",
-        threadId,
-      } as OrchestrationV2DomainEvent);
-      assert.deepEqual(yield* Queue.take(updates), { status: "planned", readCount: 2 });
-    }).pipe(Effect.provide(live.pipe(Layer.provide(Layer.mergeAll(threads, processes)))));
+    };
+    const processes: ProcessRunner["Service"] = { run: () => Effect.die("No checks expected") };
+    yield* start(threads, processes, [threadId]);
+    // The startup pass sees the earlier run's plan while the refinement runs.
+    yield* Queue.take(reads);
+    refinementStatus = "completed";
+    yield* Queue.offer(events, {
+      type: "plan.updated",
+      threadId,
+    } as OrchestrationV2DomainEvent);
+    assert.deepEqual(yield* Queue.take(updates), { status: "planned", readCount: 2 });
   }),
 );

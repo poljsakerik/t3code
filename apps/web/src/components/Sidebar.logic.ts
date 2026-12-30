@@ -892,6 +892,7 @@ type ThreadStatusInput = Pick<
   | "connectionPhase"
   | "remoteWorking"
 > & {
+  workflow?: SidebarThreadSummary["workflow"] | undefined;
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:
@@ -1063,7 +1064,7 @@ export function resolveScopedNewThreadProjectRef<
     readonly id: string;
     readonly memberProjectRefs: readonly TRef[];
   }[];
-  viewed: { readonly environmentId: string; readonly projectId: string } | null | undefined;
+  viewed: { readonly environmentId: string; readonly projectId: string | null } | null | undefined;
 }): TRef | null {
   const [group, ...otherGroups] = input.scopedProjectGroups;
   if (input.shiftKey || !group || otherGroups.length > 0) return null;
@@ -1072,7 +1073,9 @@ export function resolveScopedNewThreadProjectRef<
       (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
     );
   return (
-    (input.viewed && memberAt(input.viewed.environmentId, input.viewed.projectId)) ??
+    (input.viewed?.projectId != null
+      ? memberAt(input.viewed.environmentId, input.viewed.projectId)
+      : undefined) ??
     memberAt(group.environmentId, group.id) ??
     null
   );
@@ -1497,6 +1500,7 @@ export function sortScopedProjectsForSidebar<
     if (thread.archivedAt !== null) {
       continue;
     }
+    if (thread.projectId === null) continue;
     const key = scopedKey(thread.environmentId, thread.projectId);
     const existing = threadsByProject.get(key) ?? [];
     existing.push(thread);

@@ -2,15 +2,11 @@
 
 Verified workflows turn a request into a plan, an implementation, deterministic checks, and independent agent reviews. A workflow is only marked **Verified** after every configured check passes and every configured reviewer approves the same repository revision.
 
-Open the command palette (Cmd+K / Ctrl+K). In a project thread, choose **New verified workflow in [project]** with the profile you want; project profiles appear before global profiles. To start from anywhere, choose **New verified workflow...**, select a global profile, then select a project in that environment. The web and desktop apps create a planning thread with that profile, which is shown in the thread header and verification cards.
+On web and desktop, open the command palette (Cmd+K / Ctrl+K). In a project thread, choose **New verified workflow in [project]** with the profile you want. Project profiles appear before global profiles. To start from anywhere, choose **New verified workflow...**, select a global profile, then select a project in that environment.
 
-The planner may ask clarifying questions with A/B/C choices. When its proposed plan is ready, use the existing **Implement** action. This action is available even when the general Plan Mode setting is off. T3 Code then:
+The planner may ask clarifying questions. Send a message to refine its proposed plan. When you’re ready, choose **Implement plan** below the conversation.
 
-1. runs the configured implementer;
-2. runs checks sequentially, stopping at the first failure;
-3. starts all configured reviewers in parallel;
-4. sends failed checks and blocking review findings back to the implementer;
-5. repeats all checks and reviews after every repair.
+T3 Code runs the configured implementer, then runs checks in order until one fails or all pass. Once the checks pass, all configured reviewers start in parallel. The implementer receives failed checks and blocking review findings. Every repair starts a fresh round of checks and reviews.
 
 Each verification round appears as its own card in the conversation. The card updates while checks and reviewers run, then retains their verdicts, findings, commands, and failure output after the workflow moves on. Open a reviewer from the card to inspect its full thread. Reviewers belong to the workflow as subagents and appear in the Agents panel, rather than as separate top-level conversations.
 

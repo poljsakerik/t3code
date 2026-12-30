@@ -1,3 +1,4 @@
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
@@ -5053,7 +5054,7 @@ it.effect(
 );
 
 it("preserves verified workflow launch metadata", () => {
-  const input = buildThreadLaunchServiceInput({
+  const input = Ws.buildThreadLaunchServiceInput({
     commandId: CommandId.make("launch-workflow"),
     projectId: ProjectId.make("project-1"),
     title: "Fix downloads",

@@ -227,6 +227,8 @@ export interface ProviderEventIngestInput {
   readonly runId?: RunId;
   readonly nodeId?: NodeId;
   readonly rawEventId?: RawEventId;
+  /** Keep implementation output internal while checks and reviews run. */
+  readonly workflowCandidateRunId?: RunId;
   readonly event: ProviderAdapter.ProviderAdapterEvent;
   /** When the event arrived, for a write that a storage outage may hold until later. */
   readonly observedAt?: DateTime.Utc;
@@ -866,14 +868,21 @@ export const layer: Layer.Layer<
                 toolItems.set(outputKey, items);
                 if (toolItems.size > 4096) toolItems.delete(toolItems.keys().next().value!);
               }
+              const providerItem = input.event.turnItem;
+              const turnItem =
+                providerItem.type === "assistant_message" &&
+                input.workflowCandidateRunId !== undefined &&
+                providerItem.threadId === input.threadId &&
+                providerItem.runId === input.workflowCandidateRunId &&
+                providerItem.nodeId === input.nodeId
+                  ? { ...providerItem, type: "workflow_candidate_message" as const }
+                  : providerItem;
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
                   payload: capToolItemForStorage(
-                    boundFileChangeForStorage(
-                      stripUnservedToolOutputImageBytes(input.event.turnItem),
-                    ),
+                    boundFileChangeForStorage(stripUnservedToolOutputImageBytes(turnItem)),
                   ),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,

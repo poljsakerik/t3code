@@ -124,7 +124,9 @@ export function ThreadLinkPicker({
     ]),
   );
   const projectNameFor = (thread: EnvironmentThreadShell) =>
-    projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
+    thread.projectId === null
+      ? thread.agent?.name
+      : projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
   const matches = threadLinkMatcher(query);
   const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
     matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),

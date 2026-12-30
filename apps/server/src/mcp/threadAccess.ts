@@ -143,7 +143,10 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   const linksHint =
     scope.linkedEnvironments === false ||
     scope.client?.linked === true ||
-    fencingLinkOrigin({ scope, caller: caller ?? undefined }) !== undefined
+    fencingLinkOrigin({
+      scope,
+      caller: caller?.projectId == null ? undefined : { ...caller, projectId: caller.projectId },
+    }) !== undefined
       ? ""
       : " Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
   return yield* new OrchestratorMcpFailure({
@@ -192,7 +195,7 @@ export interface CallerLimits {
 export interface Caller {
   readonly scope: McpInvocationContext.McpInvocationScope;
   readonly threads: ThreadManagement.ThreadManagementService["Service"];
-  readonly caller: OrchestrationV2ThreadShell | undefined;
+  readonly caller: (OrchestrationV2ThreadShell & { projectId: ProjectId }) | undefined;
   readonly limits: CallerLimits;
 }
 
@@ -227,10 +230,15 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
       message: "The calling thread was not found.",
     });
   }
+  if (caller.projectId === null)
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Project tools are unavailable in agent conversations.",
+    });
   return {
     scope,
     threads,
-    caller,
+    caller: { ...caller, projectId: caller.projectId },
     limits: { runtimeMode: caller.runtimeMode, interactionMode: caller.interactionMode },
   } satisfies Caller;
 });
@@ -394,7 +402,10 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
           : unavailable(),
       ),
     );
-  return { ...context, projection };
+  return {
+    ...context,
+    projection: { ...projection, thread: { ...projection.thread, projectId: shell.projectId } },
+  };
 });
 
 // Return recoverable handles before common MCP client timeouts and T3 Connect's ~100 s idle drop.

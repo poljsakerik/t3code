@@ -79,7 +79,7 @@ export const linkCreatedPullRequest: <E>(input: {
     const thread = yield* engine
       .getThreadShell(input.threadId)
       .pipe(Effect.map(Option.fromNullishOr));
-    if (Option.isNone(thread)) return;
+    if (Option.isNone(thread) || thread.value.projectId === null) return;
     let key = createdPullRequestKey(input.result, null);
     if (key === null) {
       const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;

@@ -308,6 +308,7 @@ interface MessagesTimelineProps {
   awaitingUser?: "approval" | "input" | null;
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
+  agentName?: string | undefined;
   footer?: ReactNode;
   /** A transient line in the timeline's existing end padding. */
   footerStatus?: ReactNode;
@@ -443,6 +444,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   providerStartingLabel = null,
   providerStarting = null,
   worktreeSetup = null,
+  agentName,
   footer = null,
   footerStatus = null,
   onCancelWorktreeSetup,
@@ -1925,10 +1927,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
               </EmptyMedia>
               <EmptyHeader>
                 <EmptyTitle>
-                  <T>No messages yet</T>
+                  {agentName ? gt`Chat with ${{ agentName }}` : <T>No messages yet</T>}
                 </EmptyTitle>
                 <EmptyDescription>
-                  <T>Send a message to start the conversation.</T>
+                  {agentName ? (
+                    gt`Start with a question or a task.`
+                  ) : (
+                    <T>Send a message to start the conversation.</T>
+                  )}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

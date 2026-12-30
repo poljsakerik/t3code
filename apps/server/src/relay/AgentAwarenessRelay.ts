@@ -378,7 +378,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   }
   const awarenessInput = {
     environmentId: input.environmentId,
-    project: input.project.value,
+    project: Option.getOrNull(input.project),
     thread: input.thread.value,
   };
   const state = projectThreadAwarenessV2({
@@ -434,8 +434,8 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
     .filter((thread) => {
       // Publishing a waiting subagent republishes its top-level thread.
       if (subagentUserWait(thread) !== null) return true;
-      const project = projectById.get(thread.projectId);
-      if (!project) {
+      const project = thread.projectId === null ? null : projectById.get(thread.projectId);
+      if (!project && thread.agent === undefined) {
         return false;
       }
       const state = projectThreadAwarenessV2({

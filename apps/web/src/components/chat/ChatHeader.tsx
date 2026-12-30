@@ -15,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, ShieldCheckIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -61,6 +61,7 @@ interface ChatHeaderProps {
   activeThreadLinkOrigin?: string | null | undefined;
   /** Set for a direct conversation with a configured agent. */
   agentName?: string | undefined;
+  workflowProfileName?: string | null;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
@@ -94,6 +95,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadTitle,
   activeThreadLinkOrigin,
   agentName,
+  workflowProfileName = null,
   isServerThread,
   activeProject,
   originTitle,
@@ -414,7 +416,7 @@ export const ChatHeader = memo(function ChatHeader({
               <button
                 type="button"
                 onClick={onNewThreadInProject}
-                aria-label={`New conversation with ${agentName}`}
+                aria-label={gt`New conversation with ${{ name: agentName }}`}
                 className="max-w-40 truncate rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
               >
                 {agentName}
@@ -507,11 +509,11 @@ export const ChatHeader = memo(function ChatHeader({
         <Badge
           variant="success"
           size="control"
-          title={`Verified workflow · ${workflowProfileName}`}
+          title={gt`Verified workflow · ${{ name: workflowProfileName }}`}
           className="max-w-[45%] shrink-0"
         >
           <ShieldCheckIcon aria-hidden />
-          <span className="truncate">Verified workflow · {workflowProfileName}</span>
+          <span className="truncate">{gt`Verified workflow · ${{ name: workflowProfileName }}`}</span>
         </Badge>
       ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}

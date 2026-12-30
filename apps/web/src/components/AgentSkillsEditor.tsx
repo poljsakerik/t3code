@@ -1,10 +1,10 @@
+import { useMessages, T, useGT } from "gt-react";
 import { useId, useRef, useState } from "react";
 import type {
   AgentInstalledSkill,
   AgentSkillSearchResult,
-  EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentDefinitions";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { projectEnvironment } from "../state/projects";
 import { formatEnvironmentQueryError } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -27,6 +27,7 @@ export function AgentSkillsEditor({
   onChanged: () => void;
   onBusyChange: (busy: boolean) => void;
 }) {
+  const gt = useGT();
   const id = useId();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<AgentSkillSearchResult | null>(null);
@@ -34,6 +35,7 @@ export function AgentSkillsEditor({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const busyRef = useRef(false);
+  const resolve = useMessages();
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const search = useAtomCommand(projectEnvironment.searchAgentSkills, { reportFailure: false });
@@ -59,7 +61,7 @@ export function AgentSkillsEditor({
         setResults(null);
         const result = await search({ environmentId, input: { query: query.trim() } });
         if (result._tag === "Success") setResults(result.value);
-        else setError(formatEnvironmentQueryError(result.cause));
+        else setError(formatEnvironmentQueryError(result.cause, resolve));
       } else if (skill) {
         const result =
           operation === "install"
@@ -67,10 +69,12 @@ export function AgentSkillsEditor({
             : await remove({ ...scope, input: { ...scope.input, name: skill.name } });
         if (result._tag === "Success") {
           setStatus(
-            `${skill.name} ${operation === "install" ? "added to" : "removed from"} this agent.`,
+            operation === "install"
+              ? gt`Added ${{ name: skill.name }} to this agent.`
+              : gt`Removed ${{ name: skill.name }} from this agent.`,
           );
           onChanged();
-        } else setError(formatEnvironmentQueryError(result.cause));
+        } else setError(formatEnvironmentQueryError(result.cause, resolve));
       }
     })().finally(() => {
       busyRef.current = false;
@@ -83,12 +87,18 @@ export function AgentSkillsEditor({
   return (
     <div className="max-h-[65vh] space-y-5 overflow-y-auto px-6 pb-6">
       <p className="text-sm text-muted-foreground">
-        Skills added here belong only to this agent and are loaded when a new workflow is created.
+        <T>
+          Skills added here belong only to this agent and are loaded when a new workflow is created.
+        </T>
       </p>
-      <section className="space-y-2" aria-label="Installed skills">
-        <h3 className="text-sm font-medium">Installed skills</h3>
+      <section className="space-y-2" aria-label={gt`Installed skills`}>
+        <h3 className="text-sm font-medium">
+          <T>Installed skills</T>
+        </h3>
         {installedSkills.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No skills added yet.</p>
+          <p className="text-sm text-muted-foreground">
+            <T>No skills added yet.</T>
+          </p>
         ) : (
           <ul className="divide-y rounded-lg border">
             {installedSkills.map((skill) => (
@@ -99,9 +109,9 @@ export function AgentSkillsEditor({
                   variant="outline"
                   disabled={busy !== null}
                   onClick={() => void run("remove", { source: "", name: skill.name })}
-                  aria-label={`Remove ${skill.name} from this agent`}
+                  aria-label={gt`Remove ${{ name: skill.name }} from this agent`}
                 >
-                  {busy === `remove:${skill.name}` ? "Removing…" : "Remove"}
+                  {busy === `remove:${skill.name}` ? gt`Removing…` : gt`Remove`}
                 </Button>
               </li>
             ))}
@@ -115,11 +125,13 @@ export function AgentSkillsEditor({
           if (query.trim().length >= 2) void run("search");
         }}
       >
-        <Label htmlFor={`${id}-query`}>Find skills on skills.sh</Label>
+        <Label htmlFor={`${id}-query`}>
+          <T>Find skills on skills.sh</T>
+        </Label>
         <div className="flex gap-2">
           <Input
             id={`${id}-query`}
-            placeholder="Search skills, e.g. impeccable"
+            placeholder={gt`Search skills, e.g. impeccable`}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             maxLength={100}
@@ -130,14 +142,14 @@ export function AgentSkillsEditor({
             variant="outline"
             disabled={busy !== null || query.trim().length < 2}
           >
-            {busy === "search" ? "Searching…" : "Search"}
+            {busy === "search" ? gt`Searching…` : gt`Search`}
           </Button>
         </div>
       </form>
       {results ? (
         results.skills.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No matching skills. You can add one by repository below.
+            <T>No matching skills. You can add one by repository below.</T>
           </p>
         ) : (
           <ul className="divide-y rounded-lg border">
@@ -163,9 +175,13 @@ export function AgentSkillsEditor({
                     variant="outline"
                     disabled={busy !== null || installed}
                     onClick={() => void run("install", skill)}
-                    aria-label={`Add ${skill.name} from ${skill.source}`}
+                    aria-label={gt`Add ${{ name: skill.name }} from ${{ source: skill.source }}`}
                   >
-                    {installed ? "Installed" : busy === `install:${skill.name}` ? "Adding…" : "Add"}
+                    {installed
+                      ? gt`Installed`
+                      : busy === `install:${skill.name}`
+                        ? gt`Adding…`
+                        : gt`Add`}
                   </Button>
                 </li>
               );
@@ -181,9 +197,13 @@ export function AgentSkillsEditor({
             void run("install", { source: source.trim(), name: name.trim() });
         }}
       >
-        <h3 className="text-sm font-medium">Add from GitHub</h3>
+        <h3 className="text-sm font-medium">
+          <T>Add from GitHub</T>
+        </h3>
         <div className="space-y-1.5">
-          <Label htmlFor={`${id}-source`}>Repository</Label>
+          <Label htmlFor={`${id}-source`}>
+            <T>Repository</T>
+          </Label>
           <Input
             id={`${id}-source`}
             placeholder="pbakaus/impeccable"
@@ -194,7 +214,9 @@ export function AgentSkillsEditor({
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor={`${id}-name`}>Skill name</Label>
+          <Label htmlFor={`${id}-name`}>
+            <T>Skill name</T>
+          </Label>
           <Input
             id={`${id}-name`}
             placeholder="impeccable"
@@ -205,12 +227,12 @@ export function AgentSkillsEditor({
           />
         </div>
         <Button type="submit" size="sm" disabled={busy !== null || !validSource || !validName}>
-          Add skill
+          <T>Add skill</T>
         </Button>
       </form>
       {busy?.startsWith("install:") ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Downloading skill files…
+          <T>Downloading skill files…</T>
         </p>
       ) : null}
       {status ? (

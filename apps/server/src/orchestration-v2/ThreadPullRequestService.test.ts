@@ -323,7 +323,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     Effect.gen(function* () {
       // Polling active branches without a connected client wastes GitHub requests.
       const thread = makeThread("idle-branch-thread", { branch: "feature/idle" });
-      const project = defaultProject({ id: thread.projectId });
+      const project = defaultProject({ id: thread.projectId! });
       const activation = yield* Deferred.make<void>();
       const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
       const turnLookup = yield* Deferred.make<void>();
@@ -384,7 +384,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(DateTime.toEpochMillis(NOW));
       const thread = makeThread("finished-turn-thread", { branch: "feature/finished" });
-      const project = defaultProject({ id: thread.projectId });
+      const project = defaultProject({ id: thread.projectId! });
       const completionHandled = yield* Deferred.make<void>();
       const captureCheckpoint = yield* Deferred.make<void>();
       const captureHandled = yield* Deferred.make<void>();
@@ -452,7 +452,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   it.effect("asks the host again after a rollback", () =>
     Effect.gen(function* () {
       const thread = makeThread("rolled-back-thread", { branch: "feature/rolled-back" });
-      const project = defaultProject({ id: thread.projectId });
+      const project = defaultProject({ id: thread.projectId! });
       const handled = yield* Deferred.make<void>();
       const refreshedBranches: Array<string> = [];
       const dependencies = makeHarnessLayer({
@@ -590,7 +590,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         branch: "feature/worktree",
         worktreePath: "/workspace/worktree",
       });
-      const project = defaultProject({ id: thread.projectId });
+      const project = defaultProject({ id: thread.projectId! });
       const activation = yield* Deferred.make<void>();
       const sweepStarted = yield* Deferred.make<void>();
       const lookupCwds: Array<string> = [];
@@ -644,7 +644,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             worktreePath: branch === null ? null : checkouts,
           });
           const project = defaultProject({
-            id: thread.projectId,
+            id: thread.projectId!,
             title: "Wrapper",
             workspaceRoot: "/workspace/wrapper",
             trackedFolders: ["api", "web", "docs"].map((name) => ({
@@ -933,7 +933,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           id: RunId.make("other-run"),
           ...run,
         });
-        const project = defaultProject({ id: thread.projectId });
+        const project = defaultProject({ id: thread.projectId! });
         const activation = yield* Deferred.make<void>();
         const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
         const snapshots = yield* Queue.unbounded<void>();
@@ -1037,7 +1037,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           branchPullRequest: savedReference,
           linkedPullRequest: savedReference,
         });
-        const project = defaultProject({ id: thread.projectId });
+        const project = defaultProject({ id: thread.projectId! });
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
         const commands: Array<OrchestrationV2ServerCommand> = [];
@@ -1151,7 +1151,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         branch: mergedPullRequest43.headRef,
         branchPullRequest: savedReference,
       });
-      const project = defaultProject({ id: thread.projectId });
+      const project = defaultProject({ id: thread.projectId! });
       const activation = yield* Deferred.make<void>();
       const sweeps = yield* Queue.unbounded<void>();
       const commands: Array<OrchestrationV2ServerCommand> = [];

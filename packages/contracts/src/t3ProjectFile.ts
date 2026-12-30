@@ -82,6 +82,15 @@ export const T3ProjectFile = Schema.Struct({
       description: `URL of the JSON Schema for this file, typically "${T3_PROJECT_FILE_SCHEMA_URL}".`,
     }),
   ),
+  workflowsDirectory: Schema.optionalKey(
+    trimmedNonEmpty(
+      {
+        description:
+          'Workspace-relative verified workflows directory. Defaults to ".t3/workflows".',
+      },
+      T3_PROJECT_FILE_PATH_MAX_LENGTH,
+    ),
+  ),
   iconPath: Schema.optionalKey(
     trimmedNonEmpty(
       {

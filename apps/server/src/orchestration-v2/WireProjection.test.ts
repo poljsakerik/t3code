@@ -34,6 +34,7 @@ import {
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
+  projectThreadProjectionForWire,
 } from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
 
@@ -150,6 +151,7 @@ describe("orchestration V2 wire projection", () => {
     const projection = {
       thread: {
         id: threadId,
+        lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
         workflow: null,
       },
       messages: [

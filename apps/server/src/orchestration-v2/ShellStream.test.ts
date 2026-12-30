@@ -424,6 +424,7 @@ describe("omitOlderSettledShells", () => {
     const result = omit([
       ...newest,
       sideChat,
+      row("agent", 30, { projectId: null }),
       row("old", 30),
       row("b-old", 40),
       row("unsettled", null),
@@ -431,6 +432,7 @@ describe("omitOlderSettledShells", () => {
     expect(result.threads.map((thread) => thread.id)).toEqual([
       ...newest.map((thread) => thread.id),
       "side-chat",
+      "agent",
       "unsettled",
     ]);
     expect(result.olderSettled).toEqual({

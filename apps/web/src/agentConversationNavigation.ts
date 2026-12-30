@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { AgentConversationOwner, EnvironmentId } from "@t3tools/contracts";
+import type { AgentConversationOwner } from "@t3tools/contracts/agentDefinitions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 export type AgentSelection = { environmentId: EnvironmentId; owner: AgentConversationOwner };
 export const useAgentConversationNavigation = create(

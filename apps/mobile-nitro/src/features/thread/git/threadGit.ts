@@ -88,7 +88,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const workspaceRoot = project?.workspaceRoot || null;
   const cwd = worktreePath ?? workspaceRoot;
   const target: ThreadGitTarget | null =
-    cwd === null || workspaceRoot === null || shell === null
+    cwd === null || workspaceRoot === null || shell?.projectId == null
       ? null
       : {
           ...threadRef,

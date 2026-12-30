@@ -812,9 +812,8 @@ const OPENCODE_RESTRICTED_PERMISSIONS = [
   "doom_loop",
 ] as const;
 
-/** OpenCode has no OS sandbox; permission rules must enforce non-interactive policies too. */
 function withWorkflowSkillIsolation(
-  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   rules: PermissionRuleset,
 ): PermissionRuleset {
   const allowlist = runtimePolicy.workflowSkillAllowlist;
@@ -842,9 +841,13 @@ export function openCodePermissionRules(
     pattern: name,
     action: "deny" as const,
   }));
-  return [...openCodeRuntimePermissionRules(runtimePolicy), ...skillRules];
+  return [
+    ...withWorkflowSkillIsolation(runtimePolicy, openCodeRuntimePermissionRules(runtimePolicy)),
+    ...skillRules,
+  ];
 }
 
+/** OpenCode has no OS sandbox; permission rules must enforce non-interactive policies too. */
 function openCodeRuntimePermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ): PermissionRuleset {
@@ -1315,6 +1318,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: options.instanceId,
     driver: OPENCODE_PROVIDER,
+    workflowSkillIsolation: "native",
     checksVersionAtHandshake: true,
     getCapabilities: Effect.fn("OpencodeAdapter.getCapabilities")(function () {
       return Effect.succeed(OpenCodeProviderCapabilities);

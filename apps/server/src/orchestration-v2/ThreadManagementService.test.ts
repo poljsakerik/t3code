@@ -706,7 +706,7 @@ const promotedMessage = Effect.gen(function* () {
     const waiter = yield* threads
       .waitForThread({
         threadId: thread.id,
-        projectId: thread.projectId,
+        projectId: thread.projectId!,
         runId: original.id,
         timeoutMs: 15_000,
         ...options,
@@ -854,7 +854,7 @@ it.effect("waitForThread settles a queued run that starts behind a newer one", (
     const waiter = yield* threads
       .waitForThread({
         threadId: thread.id,
-        projectId: thread.projectId,
+        projectId: thread.projectId!,
         runId: waited.id,
         untilDelegatedWorkSettled: true,
         timeoutMs: 15_000,
@@ -1048,7 +1048,7 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
     });
     const wait = threads.waitForThread({
       threadId: thread.id,
-      projectId: thread.projectId,
+      projectId: thread.projectId!,
       runId: cut.id,
       timeoutMs: 15_000,
     });
@@ -1135,7 +1135,7 @@ it.effect("waitForThread leaves a cut run when its answer was steered into anoth
     });
     const waited = yield* threads.waitForThread({
       threadId: thread.id,
-      projectId: thread.projectId,
+      projectId: thread.projectId!,
       runId: cut.id,
       timeoutMs: 15_000,
     });
@@ -1197,7 +1197,7 @@ it.effect(
         yield* awaitedCommandBeforeLaterRun;
       const wait = threads.waitForThread({
         threadId: thread.id,
-        projectId: thread.projectId,
+        projectId: thread.projectId!,
         runId: awaiting.id,
         untilDelegatedWorkSettled: true,
         timeoutMs: 15_000,
@@ -1271,7 +1271,7 @@ it.effect(
       yield* sink.write({ events: wakes.map((wake) => reply(wake, "  ")) });
       const waitUnscoped = threads.waitForThread({
         threadId: thread.id,
-        projectId: thread.projectId,
+        projectId: thread.projectId!,
         untilDelegatedWorkSettled: true,
         timeoutMs: 1000,
       });
@@ -1344,7 +1344,7 @@ it.effect(
         threads
           .waitForThread({
             threadId: thread.id,
-            projectId: thread.projectId,
+            projectId: thread.projectId!,
             ...(runId === undefined ? {} : { runId }),
             untilDelegatedWorkSettled: true,
             timeoutMs: 1000,
@@ -1389,7 +1389,7 @@ it.effect(
       const startWait = threads
         .waitForThread({
           threadId: thread.id,
-          projectId: thread.projectId,
+          projectId: thread.projectId!,
           runId: awaiting.id,
           untilOutput: true,
           timeoutMs: 1000,
@@ -1456,7 +1456,7 @@ it.effect(
       const waiter = yield* threads
         .waitForThread({
           threadId: thread.id,
-          projectId: thread.projectId,
+          projectId: thread.projectId!,
           runId: later.id,
           untilDelegatedWorkSettled: true,
           timeoutMs: 1000,
@@ -1502,7 +1502,7 @@ it.effect(
         threads
           .waitForThread({
             threadId: thread.id,
-            projectId: thread.projectId,
+            projectId: thread.projectId!,
             runId,
             untilDelegatedWorkSettled: true,
             timeoutMs: 1000,

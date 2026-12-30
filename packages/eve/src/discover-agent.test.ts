@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Eve source discovery is a standalone Node API, independent of Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- Eve source discovery is a standalone Node API, independent of Effect.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

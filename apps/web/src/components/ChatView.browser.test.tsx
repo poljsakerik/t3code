@@ -239,7 +239,7 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await insertText("Start without waiting for status");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-  expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree" });
+  expect(launch.calls[0]).toMatchObject({ workspaceStrategy: { type: "worktree" } });
   const projectCheck = page.getByText("Check project and base branch", { exact: true }).first();
   await expect.element(projectCheck).toBeVisible();
   const setup = page.getByRole("region", { name: "Worktree setup" });

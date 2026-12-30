@@ -73,6 +73,7 @@ export function readLastUsedProjectKey(): string | null {
 }
 
 interface NewThreadWorkspaceOptions {
+  workflowProfileId?: string;
   branch?: string | null;
   worktreePath?: string | null;
   envMode?: DraftThreadEnvMode;
@@ -82,6 +83,9 @@ interface NewThreadWorkspaceOptions {
 
 function pickExplicitWorkspaceOptions(options: NewThreadWorkspaceOptions | undefined) {
   return {
+    ...(options?.workflowProfileId !== undefined
+      ? { workflowProfileId: options.workflowProfileId, interactionMode: "plan" as const }
+      : {}),
     ...(options?.branch !== undefined ? { branch: options.branch } : {}),
     ...(options?.worktreePath !== undefined ? { worktreePath: options.worktreePath } : {}),
     ...(options?.envMode !== undefined ? { envMode: options.envMode } : {}),
@@ -175,10 +179,12 @@ export function createNewThreadHandler(router: AnyRouter) {
       : null;
     const carryModelSelection = composerModelSelection ?? carrySourceShell?.modelSelection ?? null;
     const carryInteractionMode =
-      carrySourceComposer?.interactionMode ??
-      carrySourceShell?.interactionMode ??
-      carrySourceDraft?.interactionMode ??
-      null;
+      options?.workflowProfileId !== undefined
+        ? "plan"
+        : (carrySourceComposer?.interactionMode ??
+          carrySourceShell?.interactionMode ??
+          carrySourceDraft?.interactionMode ??
+          null);
     const project = projects.find(
       (candidate) =>
         candidate.id === projectRef.projectId &&
@@ -278,6 +284,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
       : scopedProjectKey(projectRef);
     const hasBranchOption = options?.branch !== undefined;
+    const hasWorkflowProfileOption = options?.workflowProfileId !== undefined;
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
@@ -300,7 +307,9 @@ export function createNewThreadHandler(router: AnyRouter) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
     }
     const emptyStoredDraftThread =
-      reusableStoredDraftThread && !hasContent(reusableStoredDraftThread.draftId)
+      reusableStoredDraftThread &&
+      reusableStoredDraftThread.workflowProfileId === options?.workflowProfileId &&
+      !hasContent(reusableStoredDraftThread.draftId)
         ? reusableStoredDraftThread
         : null;
     const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget
@@ -396,6 +405,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
+      latestActiveDraftThread.workflowProfileId === options?.workflowProfileId &&
       // An open group draft stays that group's draft; an ordinary draft does not become one.
       latestActiveDraftThread.group?.id === group?.id &&
       latestActiveDraftThread.promotedTo == null &&
@@ -431,7 +441,12 @@ export function createNewThreadHandler(router: AnyRouter) {
     return (async () => {
       const defaultEnvMode = options?.envMode === undefined ? resolveDefaultEnvMode() : null;
       const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
+      const previousMappedDraftId = storedDraftThread?.draftId;
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
+        deferPreviousDraftCleanup: true,
+        ...(options?.workflowProfileId !== undefined
+          ? { workflowProfileId: options.workflowProfileId }
+          : {}),
         threadId,
         createdAt,
         branch: options?.branch ?? null,
@@ -458,7 +473,11 @@ export function createNewThreadHandler(router: AnyRouter) {
         params: { draftId },
         replace: options?.replace ?? false,
       });
-      if (previousMappedDraftId && previousMappedDraftId !== draftId) {
+      if (
+        previousMappedDraftId &&
+        previousMappedDraftId !== draftId &&
+        !hasContent(previousMappedDraftId)
+      ) {
         cleanupDraftThreadIfUnused(previousMappedDraftId);
       }
       return { draftId, threadId };

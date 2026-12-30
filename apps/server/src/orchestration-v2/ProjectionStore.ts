@@ -1,3 +1,4 @@
+import { summarizeThreadWorkflow } from "@t3tools/contracts/verifiedWorkflow";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   type PlanId,
@@ -244,6 +245,7 @@ export const ProjectionStoreV2Error = Schema.Union([
 export type ProjectionStoreV2Error = typeof ProjectionStoreV2Error.Type;
 
 export type ProjectionRecoveryKind =
+  | "verified-workflows"
   | "queued-runs"
   | "runtime"
   | "restart-continuations"
@@ -394,7 +396,7 @@ const decodeCheckpointRefreshRows = Schema.decodeUnknownEffect(
 );
 const RestoreIsolationThreadRow = Schema.Struct({
   thread_id: ThreadId,
-  project_id: ProjectId,
+  project_id: Schema.NullOr(ProjectId),
   worktree_path: Schema.NullOr(Schema.String),
   parent_thread_id: Schema.NullOr(ThreadId),
   relationship_to_parent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
@@ -404,7 +406,7 @@ const decodeRestoreIsolationThreadRows = Schema.decodeUnknownEffect(
 );
 export interface RestoreIsolationThread {
   readonly id: ThreadId;
-  readonly projectId: ProjectId;
+  readonly projectId: ProjectId | null;
   readonly worktreePath: string | null;
   readonly lineage: Pick<
     OrchestrationV2ThreadShell["lineage"],
@@ -7997,6 +7999,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         // The outer IN deduplicates candidates before ordering threads for recovery.
         const candidates = (() => {
           switch (kind) {
+            case "verified-workflows":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_threads
+                WHERE CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.workflow.status') IN ('planning', 'implementing', 'checking', 'revising', 'reviewing')
+                  ELSE 0 END
+              `;
             case "queued-runs":
               return sql`
                 SELECT thread_id FROM (${recoveryRuns}) AS queued
@@ -9947,7 +9956,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           Effect.gen(function* () {
             const threadRows = yield* sql<{
               readonly side_chat: number | null;
-              readonly project_id: ProjectId;
+              readonly project_id: ProjectId | null;
               readonly worktree_path: string | null;
             }>`
           SELECT json_extract(payload_json, '$.lineage.sideChat') AS side_chat,
@@ -13863,6 +13872,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND i.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
         AND (i.run_id IS NULL OR r.status <> 'rolled_back')
         ${threadIds === undefined ? sql`` : sql`AND i.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
+      UNION ALL
+      SELECT i.thread_id, i.payload_json, NULL AS owning_provider_instance_id, 0 AS owed_delivery
+      FROM orchestration_v2_projection_turn_items i
+      WHERE i.type = 'workflow_verification' AND i.status = 'running'
+        AND json_extract(i.payload_json, '$.reviewOnly') = 1
+        ${threadIds === undefined ? sql`` : sql`AND i.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
       -- A finished delegate's result commits before its wake run exists, and a delivery run ends
       -- before the next delivery is claimed, so an owed task holds the parent while its open
       -- cohort has a delivery reserved. Without an owning instance it holds completion, not
@@ -15078,7 +15093,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
       const rows = yield* sql<{
         readonly thread_id: string;
-        readonly project_id: string;
+        readonly project_id: string | null;
         readonly relationship_to_parent: string | null;
         readonly parent_thread_id: string | null;
         readonly root_thread_id: string;
@@ -15131,7 +15146,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `;
       return rows.map((row): ActiveShellIndexEntry => ({
         id: ThreadId.make(row.thread_id),
-        projectId: ProjectId.make(row.project_id),
+        projectId: row.project_id === null ? null : ProjectId.make(row.project_id),
         lineage: shellIndexLineage(row),
         ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
           ? {}
@@ -15270,7 +15285,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           : sql``;
       const rows = yield* sql<{
         readonly thread_id: string;
-        readonly project_id: string;
+        readonly project_id: string | null;
         readonly title: string;
         readonly updated_at: string;
         readonly relationship_to_parent: string | null;
@@ -15323,7 +15338,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `;
       return rows.map((row): ActiveThreadListEntry => ({
         id: ThreadId.make(row.thread_id),
-        projectId: ProjectId.make(row.project_id),
+        projectId: row.project_id === null ? null : ProjectId.make(row.project_id),
         title: row.title,
         lineage: shellIndexLineage(row),
         ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
@@ -15357,7 +15372,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const rows = yield* sql<{
         readonly thread_id: ThreadId;
         readonly title: string;
-        readonly project_id: ProjectId;
+        readonly project_id: ProjectId | null;
       }>`
         SELECT thread_id, title, project_id
         FROM orchestration_v2_projection_threads
@@ -15450,6 +15465,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
           AND ${field("$.lineage.sideChat")} IS NOT 1
           AND ${field("$.lineage.workflowStep")} IS NOT 1
+          AND t.project_id IS NOT NULL
           AND ${field("$.settledOverride")} = 'settled'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
       `;

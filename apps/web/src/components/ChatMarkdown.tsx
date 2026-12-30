@@ -1753,7 +1753,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           ? sourceControlClients.changeRequestUrlFromReferenceAutolink(href)
           : href;
       const resolvedProjectId =
-        projectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined);
+        projectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined) ?? undefined;
       const pullRequestPreviewTarget = pullRequestCandidateUrl
         ? resolvePullRequestPreviewTarget({
             environmentId,

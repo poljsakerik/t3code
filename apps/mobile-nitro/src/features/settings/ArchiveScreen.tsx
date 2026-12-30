@@ -95,7 +95,7 @@ function archivedGroups(input: {
     if (input.environmentId !== null && input.environmentId !== entry.environmentId) continue;
     const byProject = new Map<string, EnvironmentThreadShell[]>();
     for (const thread of entry.snapshot.threads) {
-      if (thread.archivedAt === null) continue;
+      if (thread.archivedAt === null || thread.projectId === null) continue;
       const threads = byProject.get(thread.projectId) ?? [];
       threads.push(scopeThreadShell(entry.environmentId, thread));
       byProject.set(thread.projectId, threads);

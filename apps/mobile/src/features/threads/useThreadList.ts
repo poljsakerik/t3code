@@ -319,7 +319,8 @@ export function useThreadList(input: {
               scopes.some(
                 (scope) =>
                   scope.environmentId === thread.environmentId &&
-                  (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
+                  (scope.projectIds === null ||
+                    (thread.projectId !== null && scope.projectIds.includes(thread.projectId))),
               ),
           ),
         ),
@@ -454,7 +455,7 @@ export function useThreadListProjectFolders(input: {
     selectedThreadKey === null
       ? undefined
       : threads.find((t) => scopedThreadKey(t.environmentId, t.id) === selectedThreadKey);
-  const preferredProjectRef = selectedThread
+  const preferredProjectRef = selectedThread?.projectId
     ? { environmentId: selectedThread.environmentId, projectId: selectedThread.projectId }
     : null;
   const toggleShowAll = (folderKey: string) =>

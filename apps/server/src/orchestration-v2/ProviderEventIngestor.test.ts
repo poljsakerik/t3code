@@ -142,6 +142,61 @@ describe("ProviderEventIngestor plan updates", () => {
   );
 });
 
+it.effect("only treats the running workflow's root output as an unverified candidate", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const runId = originRunId;
+    const rootNodeId = NodeId.make("node:provider-event-workflow-candidate");
+    const turnItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item:provider-event-workflow-candidate"),
+      threadId,
+      runId,
+      nodeId: rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "assistant_message",
+      messageId: MessageId.make("message:provider-event-workflow-candidate"),
+      text: "Implementation complete.",
+      streaming: false,
+    };
+
+    const normalize = (nodeId: NodeId, workflowCandidateRunId = runId) =>
+      ingestor.normalize({
+        providerSessionId: ProviderSessionId.make("provider-session:ingest-candidate"),
+        providerInstanceId: instanceId,
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        workflowCandidateRunId,
+        event: {
+          type: "turn_item.updated",
+          driver: ProviderDriverKind.make("acp"),
+          turnItem: { ...turnItem, nodeId },
+        },
+      });
+
+    const [root] = yield* normalize(rootNodeId);
+    assert(
+      root?.type === "turn-item.updated" && root.payload.type === "workflow_candidate_message",
+    );
+    assert.equal(root.payload.messageId, turnItem.messageId);
+    assert.equal(root.payload.text, turnItem.text);
+    const [nested] = yield* normalize(NodeId.make("node:child"));
+    assert(nested?.type === "turn-item.updated" && nested.payload.type === "assistant_message");
+    const [other] = yield* normalize(rootNodeId, laterRunId);
+    assert(other?.type === "turn-item.updated" && other.payload.type === "assistant_message");
+  }).pipe(Effect.provide(layer)),
+);
+
 describe("ProviderEventIngestor progress writes", () => {
   it.effect(
     "stores tool nodes, command items and messages exactly as the JSON event codec encodes them",

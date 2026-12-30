@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -172,12 +172,12 @@ it.layer(NodeServices.layer)("AgentDefinitionLoader", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("rejects names reserved for T3's runner", () =>
+  it.effect.each(["t3-code", "t3-code-direct"])("rejects %s reserved for T3's runner", (name) =>
     Effect.gen(function* () {
       const { root, definition } = yield* fixture({
         "agent.ts": 'export default { model: "openai/gpt-5.4" };',
         "instructions.md": "Review.",
-        "connections/t3-code.ts": "throw new Error('must not execute');",
+        [`connections/${name}.ts`]: "throw new Error('must not execute');",
       });
       assert.include(
         (yield* Effect.flip(loadAgentDefinition(root, definition))).message,
@@ -185,7 +185,6 @@ it.layer(NodeServices.layer)("AgentDefinitionLoader", (it) => {
       );
     }).pipe(Effect.scoped),
   );
-
   describe.each([
     '{ url: "file:///tmp/mcp", description: "Invalid" }',
     '{ url: "https://:invalid", description: "Invalid" }',

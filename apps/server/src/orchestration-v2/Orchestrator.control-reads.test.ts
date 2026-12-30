@@ -1,6 +1,8 @@
+import type { ThreadWorkflowState } from "@t3tools/contracts/verifiedWorkflow";
+import type { OrchestrationV2PlanArtifact } from "@t3tools/contracts/orchestrationV2";
 import * as NodeSqlite from "node:sqlite";
 
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointRef,

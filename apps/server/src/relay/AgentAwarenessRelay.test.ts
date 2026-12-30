@@ -779,7 +779,7 @@ describe("AgentAwarenessRelay", () => {
         type: "thread.settled",
         threadId: THREAD_ID,
         occurredAt: now,
-        payload: settled,
+        payload: (({ agent: _agent, workflow: _workflow, ...thread }) => thread)(settled),
       });
       yield* Queue.take(pulls);
       yield* relay.drain;

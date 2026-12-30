@@ -2644,6 +2644,58 @@ it.effect("a pull request watch started by the current run counts as a pending w
 );
 
 it.effect(
+  "ProviderSessionManagerV2 withholds T3 credentials from detached agent conversations",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-agent");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+        const agent = {
+          owner: {
+            agentId: "writer",
+            sourceProjectId: ProjectId.make("project:writer"),
+            name: "Writer",
+          },
+          definition: {
+            id: "writer",
+            name: "Writer",
+            instructions: "Write clearly.",
+            skills: [],
+            modelSelection,
+          },
+          directory: runtimePolicy.cwd,
+        };
+        yield* eventSink.write({
+          events: [{ ...created, payload: { ...created.payload, projectId: null, agent } }],
+        });
+        const open = manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, detachedConversation: true },
+        });
+        yield* open;
+        assert.deepEqual(yield* Ref.get(mcpConfigs), [undefined]);
+        yield* open;
+        assert.isUndefined(yield* mcpSessions.read(threadId));
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close",
   () =>
     Effect.gen(function* () {

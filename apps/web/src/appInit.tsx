@@ -195,7 +195,7 @@ function startDocumentTitle(router: AppRouter): void {
         ? null
         : appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(openThreadRef));
     const project =
-      thread === null
+      thread?.projectId == null
         ? null
         : appAtomRegistry.get(
             environmentProjects.projectAtom(

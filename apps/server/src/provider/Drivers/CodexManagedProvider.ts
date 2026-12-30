@@ -377,6 +377,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     checksVersionAtHandshake: false,
     requiresInstallationWhileRunning: true,
     viewedIdlePolicy: codexViewedIdlePolicy,
+    workflowSkillIsolation: "native",
     getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
     hasNeedsOwnTurn: true,

@@ -3,8 +3,8 @@ import AgentConversationSidebar, {
 } from "./AgentConversationSidebar";
 import { agentConversationRefFromHref } from "../agentConversationNavigation.logic";
 import { useAgentConversationNavigation } from "../agentConversationNavigation";
-import { useThreadShell } from "../state/entities";
-import { resolveThreadRouteTarget } from "../threadRoutes";
+import { useQuietThreadShellSelector } from "../state/entities";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -451,6 +451,36 @@ export function AppSidebarLayout({
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
   const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
+  const routeTarget = useThreadRouteTarget();
+  const threadRef = routeTarget?.kind === "server" ? routeTarget.threadRef : null;
+  const agent = useQuietThreadShellSelector(threadRef, (shell) =>
+    shell === null ? undefined : (shell.agent ?? null),
+  );
+  const conversationMode = useAgentConversationNavigation((state) => state.mode);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the saved Code and Agents destinations in sync with navigation from any route.
+  useEffect(() => {
+    const current = agentConversationRefFromHref(renderedPathname);
+    if (
+      agent !== undefined &&
+      current &&
+      current.environmentId === threadRef?.environmentId &&
+      current.threadId === threadRef.threadId
+    ) {
+      useAgentConversationNavigation.setState(
+        agent
+          ? {
+              mode: "agents",
+              selected: { environmentId: current.environmentId, owner: agent },
+              lastAgentsHref: renderedPathname,
+            }
+          : { mode: "code", lastCodeHref: renderedPathname },
+      );
+    } else if (renderedPathname === "/agents") {
+      useAgentConversationNavigation.setState({ mode: "agents", lastAgentsHref: renderedPathname });
+    } else if (routeTarget?.kind === "draft" && renderedPathname.startsWith("/draft/")) {
+      useAgentConversationNavigation.setState({ mode: "code", lastCodeHref: renderedPathname });
+    }
+  }, [agent, renderedPathname, routeTarget?.kind, threadRef?.environmentId, threadRef?.threadId]);
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
     renderedPathname,
     panelAnimationsActive,
@@ -488,7 +518,12 @@ export function AppSidebarLayout({
   } as CSSProperties;
   const threadsLabel = gt`Threads`;
   const sidebarArea = workspaceAreaProps("sidebar", 0, threadsLabel);
-  const threadSidebar = <ThreadSidebar routeReveal={sidebarRouteReveal} />;
+  const threadSidebar =
+    conversationMode === "agents" && !renderedPathname.startsWith("/settings") ? (
+      <AgentConversationSidebar />
+    ) : (
+      <ThreadSidebar routeReveal={sidebarRouteReveal} />
+    );
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
@@ -527,6 +562,7 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
+        <AgentConversationCommandHandler />
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />

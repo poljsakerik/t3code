@@ -101,7 +101,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const applyThreadModelPick = useApplyThreadModelPick();
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
-    if (mode === runtimeMode) return;
+    if (isAgentConversation || mode === runtimeMode) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
     setComposerDraftRuntimeMode(composerDraftTarget, mode);
     if (isLocalDraftThread) {
@@ -141,7 +141,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     model: string,
     options?: { focusComposer?: boolean },
   ) => {
-    if (!activeThread) return;
+    if (isAgentConversation || !activeThread) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
     const entry = providerStatuses.find((snapshot) => snapshot.instanceId === instanceId);
     const resolvedDriverKind = entry?.driver ?? null;

@@ -3370,6 +3370,25 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it("hides and rejects every OpenCode skill outside the reviewer allowlist", () => {
+    const rules = openCodePermissionRules(
+      policyOf("full-access", { workflowSkillAllowlist: ["code-review"] }),
+    );
+    assert.equal(skillAction(rules, "code-review"), "allow");
+    assert.equal(skillAction(rules, "deploy"), "deny");
+
+    const noSkills = openCodePermissionRules(
+      policyOf("full-access", { workflowSkillAllowlist: [] }),
+    );
+    assert.equal(skillAction(noSkills, "code-review"), "deny");
+
+    const disabled = openCodePermissionRules(
+      policyOf("full-access", { workflowSkillAllowlist: ["code-review"] }),
+      ["code-review"],
+    );
+    assert.equal(skillAction(disabled, "code-review"), "deny");
+  });
+
   it("maps runtime modes, sandbox policies, child bounds, admission, and revert boundaries", () => {
     const rOf = (m: Policy["runtimeMode"], ov: Partial<Policy> = {}) =>
       openCodePermissionRules(policyOf(m, ov));

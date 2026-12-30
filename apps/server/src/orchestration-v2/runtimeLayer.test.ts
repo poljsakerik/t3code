@@ -1,3 +1,5 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ThreadWorkflowState } from "@t3tools/contracts/verifiedWorkflow";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -28,7 +30,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { agentDefinitionKey } from "@t3tools/contracts";
+import { agentDefinitionKey } from "@t3tools/contracts/agentDefinitions";
 import { AgentConversationLauncher } from "../agents/AgentConversationLaunch.ts";
 import { vi } from "vite-plus/test";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
@@ -66,7 +68,6 @@ import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -282,6 +283,11 @@ const alternateProviderInstance = {
     instanceId: alternateInstanceId,
   },
 } satisfies ProviderInstance;
+const claudeModelSelection = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-sonnet-4-6",
+} satisfies ModelSelection;
+
 const claudeInstanceId = ProviderInstanceId.make("claude_test");
 const claudeDriver = ProviderDriverKind.make("claudeAgent");
 const claudeProviderInstance = {
@@ -317,6 +323,15 @@ const antigravityProviderInstance = {
   },
 } satisfies ProviderInstance;
 
+const defaultClaudeInstance = {
+  ...claudeProviderInstance,
+  instanceId: claudeModelSelection.instanceId,
+  orchestrationAdapter: {
+    ...claudeProviderInstance.orchestrationAdapter,
+    instanceId: claudeModelSelection.instanceId,
+    workflowSkillIsolation: "native" as const,
+  },
+};
 const layerTestProviderInstanceRegistry = Layer.merge(
   ModelManifest.layerTest,
   Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
@@ -325,6 +340,7 @@ const layerTestProviderInstanceRegistry = Layer.merge(
         [
           providerInstance,
           alternateProviderInstance,
+          defaultClaudeInstance,
           claudeProviderInstance,
           antigravityProviderInstance,
         ].find((instance) => instanceId === instance.instanceId),
@@ -332,6 +348,7 @@ const layerTestProviderInstanceRegistry = Layer.merge(
     listInstances: Effect.succeed([
       providerInstance,
       alternateProviderInstance,
+      defaultClaudeInstance,
       claudeProviderInstance,
       antigravityProviderInstance,
     ]),
@@ -418,7 +435,7 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
 
 const layerTest = Layer.mergeAll(
   RuntimeLayer.layer,
-  RuntimeLayer.layerAgentConversationLauncher,
+  RuntimeLayer.layerAgentConversationLauncher.pipe(Layer.provide(RuntimeLayer.layer)),
   layerProjectionReplayTest,
   RuntimeLayer.layerEventSink,
   ProjectStore.layer,
@@ -1238,6 +1255,91 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
 );
 
 it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
+  it.effect("starts a verified workflow from project and global Eve agent folders", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("eve-profile-project");
+      const threadId = ThreadId.make("eve-profile-thread");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-eve-project-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-eve-home-" });
+      for (const [directory, name, model] of [
+        [root, "planner", "anthropic/claude-sonnet-4-6"],
+        [root, "implementer", "openai/gpt-5.4"],
+        [home, "reviewer", "openai/gpt-5.4"],
+      ] as const) {
+        const agent = path.join(directory, ".t3", "agents", name);
+        yield* fs.makeDirectory(agent, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(agent, "agent.ts"),
+          `export default {model: "${model}"};`,
+        );
+        yield* fs.writeFileString(path.join(agent, "instructions.md"), `Instructions for ${name}.`);
+      }
+      yield* fs.writeFileString(path.join(root, "t3.json"), '{"workflowsDirectory":"workflows"}');
+      const profiles = path.join(root, "workflows", "profiles");
+      yield* fs.makeDirectory(profiles, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(profiles, "verified.json"),
+        yield* encodeReviewJson({
+          version: 1,
+          id: "verified",
+          name: "Verified",
+          planner: "planner",
+          implementer: "implementer",
+          reviewers: ["reviewer"],
+          checks: [{ id: "check", name: "Check", run: "true" }],
+          limits: { maxRevisionCycles: 3, identicalFailureLimit: 2 },
+        }).pipe(Effect.orDie),
+      );
+      yield* seedProject({
+        projectId,
+        title: "Eve project",
+        workspaceRoot: root,
+        defaultModelSelection: null,
+        createdAt: "2026-09-22T00:00:00.000Z",
+      });
+      yield* orchestrator
+        .dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-eve-profile"),
+          threadId,
+          projectId,
+          title: "Verify",
+          modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "plan",
+          branch: null,
+          worktreePath: null,
+          workflowProfileId: "verified",
+          createdBy: "user",
+          creationSource: "web",
+        })
+        .pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      // Agent changes after launch must not alter an in-flight verification.
+      yield* fs.remove(path.join(home, ".t3"), { recursive: true });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send-eve-profile"),
+        threadId,
+        messageId: MessageId.make("eve-user-message"),
+        text: "Fix the regression.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        projection.thread.workflow?.profile?.reviewers[0]?.instructions,
+        "Instructions for reviewer.",
+      );
+      assert.deepEqual(projection.runs[0]?.modelSelection, claudeModelSelection);
+      assert.equal((yield* orchestrator.getThreadShell(threadId))?.workflow?.status, "planning");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "rejects an instructions-only agent with an actionable error and creates no thread",
     () =>
@@ -1505,6 +1607,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         assert.equal(reviewCard?.type, "workflow_verification");
         if (reviewCard?.type !== "workflow_verification") return;
         assert.isTrue(reviewCard.reviewOnly);
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        assert.notInclude(yield* projections.getRecoveryThreadIds("verified-workflows"), threadId);
         assert.equal(reviewCard.phase, "reviewing");
         assert.lengthOf(reviewCard.reviews, 2);
         assert.lengthOf(parent.runs, 1);
@@ -1873,6 +1977,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.deepEqual(projection.checkpointScopes, []);
       const shell = yield* orchestrator.getThreadShell(threadId);
       assert.deepEqual(shell?.agent, agent.owner);
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const active = yield* store.listActiveShellIndex();
+      const listed = yield* store.listActiveThreads();
+      const isolation = yield* store.getRestoreIsolationThreads(threadId, "/worktree");
+      for (const rows of [active, listed, isolation.threads]) {
+        assert.isNull(rows.find((row) => row.id === threadId)?.projectId);
+      }
       assert.isNull(shell?.projectId);
       const rejected = yield* orchestrator
         .dispatch({
@@ -2093,6 +2204,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         ],
       });
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      assert.include(yield* projections.getRecoveryThreadIds("verified-workflows"), parentId);
       const invalidStart = yield* Effect.exit(
         orchestrator.dispatch({
           type: "workflow.update",
@@ -4994,7 +5107,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const close = yield* threadManagement
           .closeAfterRun({
             action: "settle",
-            projectId,
+            projectId: projectId!,
             threadId,
             runId: (yield* thread.runFor("finish")).id,
           })

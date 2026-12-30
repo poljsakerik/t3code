@@ -74,6 +74,8 @@ export const THREAD_SHELL_WIRE_POLICY = {
   linkOrigin: "keep",
   delegatedFrom: "keep",
   workflowRun: "keep",
+  workflow: "keep",
+  agent: "keep",
   handoff: "keep",
   movedFrom: "keep",
   latestRunId: "null",

@@ -2,7 +2,6 @@
 // Consuming tools keep values out of transcripts, projections, clients and model context.
 // A `file` request instead moves its value to an owner-only file for the agent's own shell.
 // A secret the user pasted in chat goes straight to such a file, with no card.
-import { requireProjectId } from "../project/requireProjectId.ts";
 import {
   CommandId,
   SecretRef,
@@ -173,6 +172,8 @@ const make = Effect.gen(function* () {
         messageRoles: [],
       })
       .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "load_failed", cause })));
+    const projectId = records.thread.projectId;
+    if (projectId === null) return yield* new SecretRequestError({ reason: "load_failed" });
     const item = records.turnItems.find((candidate) => candidate.id === input.turnItemId);
     if (item?.type !== "secret_request" || item.runId === null || item.nodeId === null) {
       return yield* new SecretRequestError({ reason: "not_found" });
@@ -210,7 +211,7 @@ const make = Effect.gen(function* () {
         yield* Effect.forEach(values, ([field, value]) =>
           Effect.gen(function* () {
             const encoded = yield* encodeStored({
-              projectId: records.thread.projectId,
+              projectId,
               value,
               savedAt,
             }).pipe(Effect.orDie);
@@ -371,6 +372,7 @@ const make = Effect.gen(function* () {
     }
     if (filesDir === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
     const projectId = records.thread.projectId;
+    if (projectId === null) return yield* new SecretRequestError({ reason: "load_failed" });
     const deliver = Effect.fn("SecretRequests.deliverFile")(function* (field: FieldName) {
       const ref = yield* refFor(input.threadId, item.id, field);
       const file = path.join(filesDir, ref.slice(SECRET_REF_PREFIX.length));

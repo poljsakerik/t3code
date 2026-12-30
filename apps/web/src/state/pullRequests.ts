@@ -679,7 +679,7 @@ function savedPullRequestKey(
 
 interface SavedPullRequestThreadSource {
   readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
+  readonly projectId: ProjectId | null;
   readonly pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
 }
 
@@ -696,7 +696,12 @@ export function deriveSavedPullRequestSummaries(
     let matched = 0;
     let unchanged = true;
     for (const thread of threads) {
-      if (thread.pullRequests === undefined || thread.pullRequests.length === 0) continue;
+      if (
+        thread.projectId === null ||
+        thread.pullRequests === undefined ||
+        thread.pullRequests.length === 0
+      )
+        continue;
       const prior = previous.sources[matched];
       if (
         prior === undefined ||
@@ -716,7 +721,12 @@ export function deriveSavedPullRequestSummaries(
   const sources: Array<SavedPullRequestThreadSource> = [];
   const summaries = new Map<string, PullRequestSummary>();
   for (const thread of threads) {
-    if (thread.pullRequests === undefined || thread.pullRequests.length === 0) continue;
+    if (
+      thread.projectId === null ||
+      thread.pullRequests === undefined ||
+      thread.pullRequests.length === 0
+    )
+      continue;
     sources.push({
       environmentId: thread.environmentId,
       projectId: thread.projectId,

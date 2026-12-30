@@ -266,6 +266,7 @@ const make = Effect.gen(function* () {
     }
     // A retry, or the loser of a race, continues the thread only as the import that made it.
     if (landed !== null) {
+      if (landed.projectId === null) return yield* new ThreadImportOtherLinkError({ threadId });
       if (landed.projectId !== input.projectId) {
         return yield* new ThreadImportProjectMismatchError({
           threadId,

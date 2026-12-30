@@ -1,3 +1,4 @@
+import { reviewableRun } from "@t3tools/contracts/orchestrationV2";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -167,6 +168,7 @@ import {
   useEnvironmentThreadRefs,
   useProjects,
   useServerConfigs,
+  useQuietThreadProjection,
   useThreadHasSubagents,
   waitForProject,
 } from "../state/entities";
@@ -744,6 +746,23 @@ function OpenCommandPaletteDialog(props: {
     defaultProjectRef,
     handleNewThread,
   });
+  const workflowProfiles = useEnvironmentQuery(
+    contextualProjectRef === null
+      ? null
+      : projectEnvironment.workflowProfiles({
+          environmentId: contextualProjectRef.environmentId,
+          input: { projectId: contextualProjectRef.projectId },
+        }),
+  );
+  const globalWorkflowEnvironmentId = contextualProjectRef?.environmentId ?? primaryEnvironmentId;
+  const globalWorkflowProfiles = useEnvironmentQuery(
+    globalWorkflowEnvironmentId === null
+      ? null
+      : projectEnvironment.workflowProfiles({
+          environmentId: globalWorkflowEnvironmentId,
+          input: {},
+        }),
+  );
   const providersByEnvironment = useEnvironmentProviders();
   const connectedEnvironmentIds = new Set(
     environments.flatMap(({ connection, environmentId }) =>
@@ -1553,7 +1572,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:new-agent-conversation",
-      title: "New agent conversation",
+      title: gt`New agent conversation`,
       searchTerms: ["new", "chat", "agent", "conversation"],
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.new",
@@ -1609,11 +1628,14 @@ function OpenCommandPaletteDialog(props: {
               profile.id,
             ],
             title: (
-              <>
-                New verified workflow in <span className="font-semibold">{activeProjectTitle}</span>
-              </>
+              <T>
+                New verified workflow in{" "}
+                <span className="font-semibold">
+                  <Var>{activeProjectTitle}</Var>
+                </span>
+              </T>
             ),
-            description: `${profile.name} · ${profile.scope === "project" ? "Project" : "Global"}`,
+            description: `${profile.name} · ${profile.scope === "project" ? gt`Project` : gt`Global`}`,
             icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
             run: async () => {
               await handleNewThread(contextualProjectRef, {
@@ -1627,7 +1649,7 @@ function OpenCommandPaletteDialog(props: {
             kind: "action",
             value: "action:retry-workflow-profiles",
             searchTerms: ["verified workflow", "profiles"],
-            title: "Retry loading workflow profiles",
+            title: gt`Retry loading workflow profiles`,
             description: workflowProfiles.error,
             icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
             run: async () => {
@@ -1655,7 +1677,7 @@ function OpenCommandPaletteDialog(props: {
       groups: [
         {
           value: "projects",
-          label: "Projects",
+          label: gt`Projects`,
           items: globalWorkflowProjects.map((project): CommandPaletteActionItem => ({
             kind: "action",
             value: `global-workflow:${profile.id}:${project.environmentId}:${project.id}`,
@@ -1678,10 +1700,10 @@ function OpenCommandPaletteDialog(props: {
         value: "global-workflow:none",
         searchTerms: ["global workflow profiles"],
         title: globalWorkflowProfiles.isPending
-          ? "Loading global workflow profiles..."
+          ? gt`Loading global workflow profiles...`
           : globalWorkflowProfiles.error
-            ? "Could not load global workflow profiles"
-            : "No global workflow profiles configured",
+            ? gt`Could not load global workflow profiles`
+            : gt`No global workflow profiles configured`,
         icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
         disabled: true,
         run: async () => {},
@@ -1691,13 +1713,13 @@ function OpenCommandPaletteDialog(props: {
       kind: "submenu",
       value: "action:new-verified-workflow-in",
       searchTerms: ["new verified workflow", "global workflow", "project"],
-      title: "New verified workflow...",
+      title: gt`New verified workflow...`,
       icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <ListChecksIcon className={ADDON_ICON_CLASS} />,
       groups: [
         {
           value: "global-workflows",
-          label: "Global workflows",
+          label: gt`Global workflows`,
           items: globalWorkflowItems,
         },
       ],
@@ -1707,7 +1729,7 @@ function OpenCommandPaletteDialog(props: {
         kind: "action",
         value: "action:retry-global-workflow-profiles",
         searchTerms: ["verified workflow", "global profiles"],
-        title: "Retry loading global workflow profiles",
+        title: gt`Retry loading global workflow profiles`,
         description: globalWorkflowProfiles.error,
         icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
@@ -1729,12 +1751,17 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread && reviewProjection && reviewableRun(reviewProjection)) {
+  if (
+    activeThread?.projectId != null &&
+    reviewProjection &&
+    readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope) &&
+    reviewableRun(reviewProjection)
+  ) {
     actionItems.push({
       kind: "action",
       value: "action:request-review",
       searchTerms: ["review", "agents", "parallel", "verify"],
-      title: "Request review",
+      title: gt`Request review`,
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openRequestReviewDialog(scopeThreadRef(activeThread.environmentId, activeThread.id));

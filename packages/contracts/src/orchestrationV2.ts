@@ -115,7 +115,7 @@ import {
   WorkflowReviewResult,
   WorkflowSkillName,
   WorkflowStatus,
-} from "./workflow.ts";
+} from "./verifiedWorkflow.ts";
 
 export const OrchestrationV2Actor = Schema.Literals(["user", "agent", "system"]);
 export type OrchestrationV2Actor = typeof OrchestrationV2Actor.Type;
@@ -2344,6 +2344,45 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
   return Schema.Union([
     Schema.Struct({
       ...base,
+      type: Schema.Literal("workflow_instruction"),
+      messageId: MessageId,
+      text: Schema.String,
+      attachments: Schema.Array(ChatAttachment),
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("workflow_candidate_message"),
+      messageId: MessageId,
+      text: Schema.String,
+      streaming: Schema.Boolean,
+    }),
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("workflow_verification"),
+      reviewOnly: Schema.optional(Schema.Boolean),
+      profileId: TrimmedNonEmptyString,
+      profileName: TrimmedNonEmptyString,
+      revision: NonNegativeInt,
+      phase: Schema.Literals([
+        "checking",
+        "reviewing",
+        "changes_requested",
+        "approved",
+        "needs_human",
+      ]),
+      configuredChecks: Schema.Array(WorkflowCheckDefinition),
+      reviewerLabels: Schema.Array(
+        Schema.Struct({
+          id: TrimmedNonEmptyString,
+          name: TrimmedNonEmptyString,
+        }),
+      ),
+      checks: Schema.Array(WorkflowCheckResult),
+      reviews: Schema.Array(WorkflowReviewResult),
+      terminalReason: Schema.NullOr(Schema.String),
+    }),
+    Schema.Struct({
+      ...base,
       type: Schema.Literal("notification"),
       ...OrchestrationV2Notification.fields,
       detailTruncated: Schema.optional(Schema.Boolean),
@@ -3045,6 +3084,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   linkOrigin: OrchestrationV2ThreadShell.fields.linkOrigin,
   delegatedFrom: OrchestrationV2ThreadShell.fields.delegatedFrom,
   workflowRun: OrchestrationV2ThreadShell.fields.workflowRun,
+  workflow: OrchestrationV2ThreadShell.fields.workflow,
+  agent: OrchestrationV2ThreadShell.fields.agent,
   handoff: OrchestrationV2ThreadShell.fields.handoff,
   movedFrom: OrchestrationV2ThreadShell.fields.movedFrom,
   latestRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestRunId),
@@ -3135,18 +3176,20 @@ export function isLiveSubagentShell(
 }
 
 /**
- * A settled top-level thread settled before `beforeMs`. Shells that omit older settled threads
+ * A project thread settled before `beforeMs`. Agent conversations have no project to page by.
+ * Shells that omit older settled threads
  * count every such thread, so the server and clients share this one rule. A task delegated from a
  * linked environment never is: only the client knows whether it lists it under its parent.
  */
 export function isOlderSettledThreadShell(
   thread: Pick<
     OrchestrationV2ThreadShell,
-    "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
+    "projectId" | "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
   >,
   beforeMs: number,
 ): boolean {
   return (
+    thread.projectId !== null &&
     isListedThreadLineage(thread.lineage) &&
     thread.delegatedFrom == null &&
     thread.settledOverride === "settled" &&
@@ -3775,6 +3818,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.create"),
+    workflowProfileId: Schema.optional(TrimmedNonEmptyString),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     threadId: ThreadId,
@@ -4793,6 +4837,7 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
 
 const ProjectThreadLaunchInput = Schema.Struct({
+  workflowProfileId: Schema.optional(TrimmedNonEmptyString),
   commandId: CommandId,
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   threadId: Schema.optional(ThreadId),

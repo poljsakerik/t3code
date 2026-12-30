@@ -675,8 +675,7 @@ const LatestUserMessageRow = Schema.Struct({
 
 export interface ThreadSearchHit {
   readonly threadId: ThreadId;
-  /** Null for agent conversations. */
-  readonly projectId: ProjectId | null;
+  readonly projectId: ProjectId;
   readonly title: string;
   readonly source: "title" | OrchestrationThreadSearchSource;
   readonly snippet?: string;
@@ -757,7 +756,7 @@ const decodeTitleCandidateFields = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Tuple([
       appThreadFields.id,
-      appThreadFields.projectId,
+      ProjectId,
       appThreadFields.title,
       appThreadFields.branch,
       Schema.NullOr(Schema.Array(ThreadPullRequestLink)),

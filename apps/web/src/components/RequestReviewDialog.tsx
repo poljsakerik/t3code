@@ -1,12 +1,13 @@
+import { useMessages, T, useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { reviewableRun } from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
-  reviewableRun,
   agentDefinitionKey,
   type AgentDefinitionGetInput,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/agentDefinitions";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 import { useRef, useState } from "react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useThreadProjection } from "~/state/entities";
@@ -44,6 +45,7 @@ export function RequestReviewDialogHost() {
 }
 
 function RequestReviewDialog({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const gt = useGT();
   const projection = useThreadProjection(threadRef)?.projection;
   const run = projection ? reviewableRun(projection) : null;
   const catalog = useEnvironmentQuery(
@@ -62,6 +64,7 @@ function RequestReviewDialog({ threadRef }: { threadRef: ScopedThreadRef }) {
   );
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const resolve = useMessages();
   const [error, setError] = useState<string | null>(null);
   const close = () => {
     if (!busyRef.current) appAtomRegistry.set(reviewThreadAtom, null);
@@ -86,7 +89,7 @@ function RequestReviewDialog({ threadRef }: { threadRef: ScopedThreadRef }) {
     busyRef.current = false;
     setBusy(false);
     if (result._tag === "Success") close();
-    else setError(formatEnvironmentQueryError(result.cause));
+    else setError(formatEnvironmentQueryError(result.cause, resolve));
   };
   return (
     <Dialog
@@ -97,32 +100,40 @@ function RequestReviewDialog({ threadRef }: { threadRef: ScopedThreadRef }) {
     >
       <DialogPopup showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>Request a review</DialogTitle>
+          <DialogTitle>
+            <T>Request a review</T>
+          </DialogTitle>
           <DialogDescription>
-            Select agents to review this task in parallel. Each agent reports its findings in the
-            conversation and Agents panel.
+            <T>
+              Select agents to review this task in parallel. Open each reviewer in the conversation
+              to read its findings.
+            </T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-3">
             {!run ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Wait for the latest task and its agents to finish before requesting a review.
+                <T>Wait for the latest task and its agents to finish.</T>
               </p>
             ) : null}
             {catalog.error ? (
               <div role="alert">
                 <p>{catalog.error}</p>
                 <Button variant="outline" onClick={catalog.refresh}>
-                  Try again
+                  <T>Try again</T>
                 </Button>
               </div>
             ) : !catalog.data ? (
-              <p role="status">Loading agents…</p>
+              <p role="status">
+                <T>Loading agents…</T>
+              </p>
             ) : catalog.data.groups.every((group) => group.agents.length === 0 && !group.error) ? (
               <p className="text-sm text-muted-foreground">
-                No agents are configured in this environment. Add agents in Agents, then return here
-                to request a review.
+                <T>
+                  No agents are configured in this environment. Add agents in the web or desktop
+                  app, then return here.
+                </T>
               </p>
             ) : (
               <div className="max-h-72 space-y-2 overflow-y-auto">
@@ -182,15 +193,17 @@ function RequestReviewDialog({ threadRef }: { threadRef: ScopedThreadRef }) {
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={close}>
-            Cancel
+            <T>Cancel</T>
           </Button>
           <Button
             disabled={busy || !run || selected.size === 0 || catalog.isPending}
             onClick={() => void start()}
           >
             {busy
-              ? "Starting reviews…"
-              : `Start review${selected.size > 1 ? "s" : ""}${selected.size ? ` (${selected.size})` : ""}`}
+              ? gt`Starting reviews…`
+              : selected.size > 1
+                ? gt`Start reviews (${{ count: selected.size }})`
+                : gt`Start review`}
           </Button>
         </DialogFooter>
       </DialogPopup>

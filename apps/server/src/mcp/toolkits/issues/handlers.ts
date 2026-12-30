@@ -82,10 +82,14 @@ const make = Effect.gen(function* () {
       Effect.map(Option.fromNullishOr),
       Effect.mapError((cause) => new IssueLinkFailedError({ cause })),
     );
-    if (Option.isNone(thread) || thread.value.deletedAt !== null) {
+    if (
+      Option.isNone(thread) ||
+      thread.value.projectId === null ||
+      thread.value.deletedAt !== null
+    ) {
       return yield* new IssueThreadNotFoundError({ threadId });
     }
-    return thread.value;
+    return { ...thread.value, projectId: thread.value.projectId };
   });
 
   /** Where a key-only reference is read: the named project's tracker, or the caller's thread's. */
@@ -96,7 +100,7 @@ const make = Effect.gen(function* () {
     // A named project skips the caller's thread, so the capability is checked here too.
     yield* McpInvocationContext.requireMcpCapability("issues");
     const projectId = requested ?? (yield* callerThread())?.projectId;
-    if (projectId === undefined) return yield* new IssueProjectRequiredError();
+    if (projectId == null) return yield* new IssueProjectRequiredError();
     return yield* issues.projectScope(projectId, select).pipe(
       Effect.catchTags({
         IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),
@@ -115,7 +119,7 @@ const make = Effect.gen(function* () {
     yield* McpInvocationContext.requireMcpCapability("issues");
     if (input.url !== undefined) {
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
-      const resolved = yield* issues.resolveUrl(input.url, preferred);
+      const resolved = yield* issues.resolveUrl(input.url, preferred ?? undefined);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();

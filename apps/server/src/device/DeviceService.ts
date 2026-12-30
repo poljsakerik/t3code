@@ -21,6 +21,7 @@ import {
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
   type DeviceHostSummary,
+  DeviceBusyError,
   DeviceHostId,
   DeviceId,
   DeviceHostUnavailableError,
@@ -820,6 +821,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     if (
       previous.enabled === next.enabled &&
       previous.agentAccessEnabled === next.agentAccessEnabled &&
+      previous.exclusiveAccessEnabled === next.exclusiveAccessEnabled &&
       previous.onboardingCompleted === next.onboardingCompleted
     )
       return next;
@@ -830,6 +832,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       yield* publish((state) => ({
         ...state,
         agentAccessEnabled: next.agentAccessEnabled,
+        exclusiveAccessEnabled: next.exclusiveAccessEnabled,
         onboardingCompleted: next.onboardingCompleted,
       }));
     } else {
@@ -847,6 +850,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         sessions: next.enabled ? state.sessions : [],
         bootingDevices: next.enabled ? state.bootingDevices : [],
         agentAccessEnabled: next.agentAccessEnabled,
+        exclusiveAccessEnabled: next.exclusiveAccessEnabled,
         onboardingCompleted: next.onboardingCompleted,
       }));
     }
@@ -1070,32 +1074,131 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }
   });
 
-  const open: DeviceService["Service"]["open"] = Effect.fn("DeviceService.open")(
-    function* (input, context) {
-      const host = yield* resolveHost(input.hostId);
-      yield* ensurePlatform(host, input.platform);
-      const ready = yield* readiness(host.id);
-      const fixedId = keepsId(ready, input.platform);
-      let { state } = yield* SynchronizedRef.get(stateRef);
-      // `boot: false` must not start a device that only the last listing says is on.
-      const known =
-        fixedId && input.boot !== false ? findDevice(state, host.id, input.deviceId) : undefined;
-      if (!known) state = yield* refresh(ready);
-      let device = known ?? findDeviceOrBootedAvd(state, host.id, input.deviceId, input.platform);
-      // A device that was not listed again may be gone; say so rather than how starting it failed.
-      const orMissing = (error: DeviceError): Effect.Effect<never, DeviceError> =>
-        known
-          ? refresh(ready).pipe(
-              Effect.mapError(() => error),
-              Effect.flatMap((latest) =>
-                findDevice(latest, host.id, known.id)
-                  ? Effect.fail(error)
-                  : missingAfterRefresh(latest, host.id, known.id, known.platform),
-              ),
-            )
-          : Effect.fail(error);
-      if (!device) {
-        return yield* missingAfterRefresh(state, host.id, input.deviceId, input.platform);
+  /** The Android emulator an id names: by its id, or by the AVD name it booted from. */
+  const findEmulator = (
+    state: DeviceServiceState,
+    hostId: DeviceHostId,
+    deviceId: DeviceId,
+  ): DeviceSummary | undefined => {
+    const byId = findDevice(state, hostId, deviceId);
+    if (byId) return byId.platform === "android" && !byId.physical ? byId : undefined;
+    return state.devices.find(
+      (device) =>
+        device.hostId === hostId &&
+        device.platform === "android" &&
+        !device.physical &&
+        device.name === deviceId,
+    );
+  };
+
+  /**
+   * Waits until no other thread holds the device and this waiter is the oldest for it, then claims
+   * it. Returns the claim's release, or undefined when exclusive access does not apply.
+   */
+  const acquireExclusive = Effect.fn("DeviceService.acquireExclusive")(function* (
+    host: DeviceHost.DeviceHost["Service"],
+    threadId: ThreadId,
+    deviceId: DeviceId,
+  ) {
+    if (!(yield* readDeviceSettings).exclusiveAccessEnabled) return undefined;
+    // Leased hosts run their own queue, and every lease is a separate device.
+    const kind = (yield* host.summary).kind;
+    if (kind !== "local" && kind !== "ssh") return undefined;
+    // Recomputed from each state, since a boot moves an emulator from its AVD name to a serial.
+    const keyOf = (state: DeviceServiceState, id: DeviceId) => exclusiveKey(state, host.id, id);
+    const holderOf = (state: DeviceServiceState) => {
+      const key = keyOf(state, deviceId);
+      const session = state.sessions.find(
+        (candidate) =>
+          candidate.hostId === host.id &&
+          candidate.threadId !== threadId &&
+          keyOf(state, candidate.deviceId) === key,
+      );
+      if (session) return { threadId: session.threadId, since: session.openedAt };
+      const claim = exclusiveClaims.get(key);
+      return claim && claim.threadId !== threadId ? claim : undefined;
+    };
+    let claimedKey: string | undefined;
+    const waiterId = `${nextWaiterId++}`;
+    const startedAt = yield* Clock.currentTimeMillis;
+    const since = DateTime.formatIso(yield* DateTime.now);
+    let queued = false;
+    const leaveQueue = Effect.suspend(() =>
+      queued
+        ? publish((current) => ({
+            ...current,
+            waitingDevices: (current.waitingDevices ?? []).filter(
+              (waiter) => !(waiter.threadId === threadId && waiterIds.get(waiter) === waiterId),
+            ),
+          })).pipe(Effect.tap(() => Effect.sync(() => (queued = false))))
+        : Effect.void,
+    );
+    const release = Effect.suspend(() => {
+      if (claimedKey !== undefined && exclusiveClaims.get(claimedKey)?.threadId === threadId)
+        exclusiveClaims.delete(claimedKey);
+      return signalDeviceChange;
+    });
+    const attempt = exclusiveLock.withPermit(
+      Effect.gen(function* () {
+        // Taken before reading state, so a change after the read still wakes this waiter.
+        const changed = deviceChanged;
+        const { state } = yield* SynchronizedRef.get(stateRef);
+        const holder = holderOf(state);
+        const key = keyOf(state, deviceId);
+        const first = (state.waitingDevices ?? []).find(
+          (waiter) => waiter.hostId === host.id && keyOf(state, waiter.deviceId) === key,
+        );
+        // Nobody waiting, or this waiter is the oldest; a newcomer never passes the queue.
+        const myTurn = first === undefined || (queued && waiterIds.get(first) === waiterId);
+        if (holder === undefined && myTurn) {
+          claimedKey = key;
+          exclusiveClaims.set(key, { threadId, since });
+          yield* leaveQueue;
+          return { _tag: "claimed" as const };
+        }
+        if (!queued) {
+          const waiter = {
+            hostId: host.id,
+            deviceId,
+            threadId,
+            heldByThreadId: holder?.threadId ?? first!.heldByThreadId,
+            since,
+          };
+          waiterIds.set(waiter, waiterId);
+          queued = true;
+          yield* publish((current) => ({
+            ...current,
+            waitingDevices: [...(current.waitingDevices ?? []), waiter],
+          }));
+        }
+        return { _tag: "wait" as const, changed, holder };
+      }),
+    );
+    return yield* Effect.gen(function* () {
+      while (true) {
+        // Turning exclusive access off lets everyone through.
+        if (!(yield* readDeviceSettings).exclusiveAccessEnabled) return signalDeviceChange;
+        const result = yield* attempt;
+        if (result._tag === "claimed") return release;
+        const waited = (yield* Clock.currentTimeMillis) - startedAt;
+        const remaining = EXCLUSIVE_WAIT_MS - waited;
+        const woke =
+          remaining > 0
+            ? yield* Deferred.await(result.changed).pipe(
+                Effect.timeoutOption(Duration.millis(remaining)),
+              )
+            : Option.none();
+        if (Option.isNone(woke)) {
+          const { state } = yield* SynchronizedRef.get(stateRef);
+          const holder = holderOf(state) ?? result.holder;
+          return yield* new DeviceBusyError({
+            hostId: host.id,
+            deviceId,
+            heldByThreadId: holder?.threadId ?? threadId,
+            heldSince: holder?.since ?? since,
+            waitedSeconds: ((yield* Clock.currentTimeMillis) - startedAt) / 1000,
+          });
+        }
       }
     }).pipe(Effect.ensuring(leaveQueue));
   });
@@ -1121,12 +1224,27 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   ) {
     yield* ensurePlatform(host, input.platform);
     const ready = yield* readiness(host.id);
-    let state = yield* refresh(ready);
-    // An AVD name from before the emulator booted still names it once it runs under a serial.
-    let device =
-      findDevice(state, host.id, input.deviceId) ?? findEmulator(state, host.id, input.deviceId);
+    const fixedId = keepsId(ready, input.platform);
+    let { state } = yield* SynchronizedRef.get(stateRef);
+    // `boot: false` must not start a device that only the last listing says is on.
+    const known =
+      fixedId && input.boot !== false ? findDevice(state, host.id, input.deviceId) : undefined;
+    if (!known) state = yield* refresh(ready);
+    let device = known ?? findDeviceOrBootedAvd(state, host.id, input.deviceId, input.platform);
+    // A device that was not listed again may be gone; say so rather than how starting it failed.
+    const orMissing = (error: DeviceError): Effect.Effect<never, DeviceError> =>
+      known
+        ? refresh(ready).pipe(
+            Effect.mapError(() => error),
+            Effect.flatMap((latest) =>
+              findDevice(latest, host.id, known.id)
+                ? Effect.fail(error)
+                : missingAfterRefresh(latest, host.id, known.id, known.platform),
+            ),
+          )
+        : Effect.fail(error);
     if (!device) {
-      return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: input.deviceId });
+      return yield* missingAfterRefresh(state, host.id, input.deviceId, input.platform);
     }
     // Hosts that route their own streams never encode emulator video with serve-emu's ffmpeg.
     if (device.platform === "android" && !device.physical && !ready.upstream) {
@@ -1168,6 +1286,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         ],
       }));
       const bootedId = yield* ready.devices.boot(device, context).pipe(
+        Effect.catch(orMissing),
         Effect.ensuring(
           publish((current) => ({
             ...current,
@@ -1177,13 +1296,31 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           })),
         ),
       );
-      state = yield* refresh(ready);
-      device = findDevice(state, host.id, bootedId) ?? findDevice(state, host.id, device.id);
-      if (!device) {
-        return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: bootedId });
+      if (fixedId) {
+        yield* publish((current) => ({
+          ...current,
+          devices: current.devices.map((entry) =>
+            entry.hostId === host.id && entry.id === booting.id
+              ? { ...entry, booted: true }
+              : entry,
+          ),
+        }));
+      } else {
+        state = yield* refresh(ready);
+        const bootedPlatform = device.platform;
+        const status = state.hostStatuses[host.id];
+        // Retained entries predate the boot, so only a complete listing confirms the booted device.
+        device = status?.incompletePlatforms?.includes(bootedPlatform)
+          ? undefined
+          : bootedPlatform === "android" && status?.androidDiscoveryIncomplete === true
+            ? findDevice(state, host.id, bootedId)
+            : (findDevice(state, host.id, bootedId) ?? findDevice(state, host.id, device.id));
+        if (!device) {
+          return yield* missingAfterRefresh(state, host.id, bootedId, bootedPlatform);
+        }
       }
     } else if (device.booted) {
-      yield* ready.devices.attach(device);
+      yield* ready.devices.attach(device).pipe(Effect.catch(orMissing));
     }
     if (hosts.get(host.id) !== host)
       return yield* new DeviceHostUnavailableError({
@@ -1196,6 +1333,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       threadId: input.threadId,
       hostId: host.id,
       deviceId: device.id,
+      ...(device.id === input.deviceId ? {} : { openedAs: input.deviceId }),
       platform: device.platform,
       openedAt,
     };
@@ -1207,108 +1345,33 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             hostLabel: host.label,
             reason: "Device support was turned off while the device was opening.",
           });
-        yield* publish((current) => ({
-          ...current,
-          sessions: [
-            ...current.sessions.filter(
-              (existing) =>
-                !(
-                  existing.threadId === session.threadId &&
-                  existing.hostId === session.hostId &&
-                  existing.deviceId === session.deviceId
-                ),
-            ),
-            session,
-          ],
-        }));
-        const bootedId = yield* ready.devices.boot(device, context).pipe(
-          Effect.catch(orMissing),
-          Effect.ensuring(
-            publish((current) => ({
-              ...current,
-              bootingDevices: (current.bootingDevices ?? []).filter(
-                (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
-              ),
-            })),
-          ),
-        );
-        if (fixedId) {
-          yield* publish((current) => ({
-            ...current,
-            devices: current.devices.map((entry) =>
-              entry.hostId === host.id && entry.id === booting.id
-                ? { ...entry, booted: true }
-                : entry,
-            ),
-          }));
-        } else {
-          state = yield* refresh(ready);
-          const bootedPlatform = device.platform;
-          const status = state.hostStatuses[host.id];
-          // Retained entries predate the boot, so only a complete listing confirms the booted device.
-          device = status?.incompletePlatforms?.includes(bootedPlatform)
-            ? undefined
-            : bootedPlatform === "android" && status?.androidDiscoveryIncomplete === true
-              ? findDevice(state, host.id, bootedId)
-              : (findDevice(state, host.id, bootedId) ?? findDevice(state, host.id, device.id));
-          if (!device) {
-            return yield* missingAfterRefresh(state, host.id, bootedId, bootedPlatform);
-          }
-        }
-      } else if (device.booted) {
-        yield* ready.devices.attach(device).pipe(Effect.catch(orMissing));
-      }
-      if (hosts.get(host.id) !== host)
-        return yield* new DeviceHostUnavailableError({
-          hostId: host.id,
-          hostLabel: host.label,
-          reason: "Host configuration changed. Retry the operation.",
-        });
-      const openedAt = DateTime.formatIso(yield* DateTime.now);
-      const session: DeviceSession = {
-        threadId: input.threadId,
-        hostId: host.id,
-        deviceId: device.id,
-        ...(device.id === input.deviceId ? {} : { openedAs: input.deviceId }),
-        platform: device.platform,
-        openedAt,
-      };
-      yield* lifecycleLock.withPermit(
-        Effect.gen(function* () {
-          if (!(yield* readDeviceSettings).enabled)
-            return yield* new DeviceHostUnavailableError({
-              hostId: host.id,
-              hostLabel: host.label,
-              reason: "Device support was turned off while the device was opening.",
-            });
-          if (hosts.get(host.id) !== host)
-            return yield* new DeviceHostUnavailableError({
-              hostId: host.id,
-              hostLabel: host.label,
-              reason: "Host configuration changed. Retry the operation.",
-            });
-          yield* publish((current) => {
-            const replaced = current.sessions.find(
-              (existing) =>
-                existing.threadId === session.threadId &&
-                existing.hostId === session.hostId &&
-                existing.deviceId === session.deviceId,
-            );
-            // Reopening by the booted id keeps the id the device was first opened as.
-            const openedAs = session.openedAs ?? replaced?.openedAs;
-            return {
-              ...current,
-              sessions: [
-                ...current.sessions.filter((existing) => existing !== replaced),
-                openedAs === undefined ? session : { ...session, openedAs },
-              ],
-            };
+        if (hosts.get(host.id) !== host)
+          return yield* new DeviceHostUnavailableError({
+            hostId: host.id,
+            hostLabel: host.label,
+            reason: "Host configuration changed. Retry the operation.",
           });
-        }),
-      );
-      return session;
-    },
-  );
+        yield* publish((current) => {
+          const replaced = current.sessions.find(
+            (existing) =>
+              existing.threadId === session.threadId &&
+              existing.hostId === session.hostId &&
+              existing.deviceId === session.deviceId,
+          );
+          // Reopening by the booted id keeps the id the device was first opened as.
+          const openedAs = session.openedAs ?? replaced?.openedAs;
+          return {
+            ...current,
+            sessions: [
+              ...current.sessions.filter((existing) => existing !== replaced),
+              openedAs === undefined ? session : { ...session, openedAs },
+            ],
+          };
+        });
+      }),
+    );
+    return session;
+  });
 
   // Only a device that changes id or disappears when it stops needs listing again, and only the
   // Device panel reads the result, so the caller does not wait for it.

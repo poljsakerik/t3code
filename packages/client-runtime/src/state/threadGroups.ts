@@ -394,7 +394,7 @@ export interface ThreadGroupDestination {
 export function threadGroupDestinations(input: {
   readonly members: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId;
+    readonly projectId: ProjectId | null;
   }>;
   readonly projectLabel: (projectRef: ScopedProjectRef) => string | null;
   readonly environmentLabel: (environmentId: EnvironmentId) => string | null;
@@ -402,6 +402,7 @@ export function threadGroupDestinations(input: {
   const seen = new Set<string>();
   const destinations: Array<Omit<ThreadGroupDestination, "environmentLabel">> = [];
   for (const { environmentId, projectId } of input.members) {
+    if (projectId === null) continue;
     const key = `${environmentId}:${projectId}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -444,7 +445,7 @@ export function createThreadGroupDestinationsCache() {
       readonly group?: ThreadGroup | null | undefined;
       readonly archivedAt: string | null;
       readonly environmentId: EnvironmentId;
-      readonly projectId: ProjectId;
+      readonly projectId: ProjectId | null;
     }>;
     readonly projectLabel: (projectRef: ScopedProjectRef) => string | null;
     readonly environmentLabel: (environmentId: EnvironmentId) => string | null;

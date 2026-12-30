@@ -964,7 +964,7 @@ const codexLoadPermissions = Effect.fnUntraced(function* (
     approvalsReviewer,
     // A null policy leaves the choice to Codex, on a turn and on a load alike.
     ...(approvalPolicy == null ? {} : { approvalPolicy }),
-    ...(sandboxPolicy == null
+    ...(runtimePolicy.detachedConversation || sandboxPolicy == null
       ? {}
       : {
           sandbox: sandboxPolicy.type === "dangerFullAccess" ? "danger-full-access" : "read-only",
@@ -1064,7 +1064,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
       ]),
     );
     const t3Context =
-      input.hasT3Mcp === true
+      input.hasT3Mcp === true && !input.runtimePolicy.detachedConversation
         ? buildCodexAdditionalContext(
             {
               model: input.modelSelection.model,
@@ -1984,12 +1984,42 @@ export function codexThreadRuntimeParams(input: {
   readonly backgroundCompaction: boolean;
   readonly lateBackgroundCompaction: boolean;
   readonly mcpToolRefresh: boolean;
+  readonly extraConfig?: Readonly<Record<string, Schema.Json>>;
 }): {
   readonly cwd?: string;
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
-  const { mcpSession, threadId } = input;
+  const { threadId } = input;
+  // An agent conversation talks only to its own MCP connections, never to T3.
+  const mcpSession = input.runtimePolicy?.detachedConversation ? undefined : input.mcpSession;
+  const agentMcpEntries = Object.entries(input.runtimePolicy?.agentMcpConnections ?? {}).map(
+    ([name, connection]) =>
+      [
+        name,
+        {
+          enabled: true,
+          url: connection.url,
+          ...(connection.headers === undefined ? {} : { http_headers: { ...connection.headers } }),
+        },
+      ] as const,
+  );
+  const extraMcpServers = input.extraConfig?.mcp_servers;
+  // A detached conversation replaces the whole table: user servers disabled, authored ones on.
+  // Elsewhere only the authored entries are overridden, so launch-argument servers survive.
+  const agentMcpServers: Record<string, Schema.Json> = input.runtimePolicy?.detachedConversation
+    ? {
+        mcp_servers: {
+          ...(typeof extraMcpServers === "object" &&
+          extraMcpServers !== null &&
+          !Array.isArray(extraMcpServers)
+            ? extraMcpServers
+            : {}),
+          ...Object.fromEntries(agentMcpEntries),
+        },
+      }
+    : Object.fromEntries(agentMcpEntries.map(([name, server]) => [`mcp_servers.${name}`, server]));
+
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -2027,6 +2057,7 @@ export function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...input.extraConfig,
       ...(input.mcpToolRefresh ? CODEX_MCP_TOOL_REFRESH_CONFIG : {}),
       ...(!input.backgroundCompaction
         ? {}
@@ -2050,9 +2081,13 @@ export function codexThreadRuntimeParams(input: {
             ),
             // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
             ...Object.fromEntries(
-              (input.mcpServerNames?.stdio ?? [])
+              (input.runtimePolicy?.detachedConversation ? [] : (input.mcpServerNames?.stdio ?? []))
                 // Codex can apply overlapping parent and child overrides in either order.
-                .filter((name) => !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`))
+                .filter(
+                  (name) =>
+                    !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`) &&
+                    !Object.hasOwn(agentMcpServers, `mcp_servers.${name}`),
+                )
                 .flatMap((name) => [
                   input.mcpServerNames?.browsers?.has(name)
                     ? [
@@ -2066,6 +2101,7 @@ export function codexThreadRuntimeParams(input: {
             ),
           }),
       ...mcpServerConfig,
+      ...agentMcpServers,
       // A partial entry for a server Codex has no definition of fails the thread, so only the
       // names its config defines are switched off.
       ...Object.fromEntries(
@@ -2079,7 +2115,8 @@ export function codexThreadRuntimeParams(input: {
       ),
       // Thread config is Codex's session-flags layer, which its skill rules
       // read alongside the user's config.toml; a later name rule wins.
-      ...(tools.disabledSkills.length === 0
+      ...(tools.disabledSkills.length === 0 ||
+      input.runtimePolicy?.workflowSkillAllowlist !== undefined
         ? {}
         : {
             skills: {
@@ -2175,6 +2212,49 @@ const decodeCodexChildThread = Schema.decodeUnknownEffect(
 
 // Without a deadline the spawner waits indefinitely for a process that ignores SIGTERM.
 const CODEX_APP_SERVER_FORCE_KILL_AFTER = "2 seconds";
+
+/** Enables exactly the assigned skills; a missing one fails rather than running without it. */
+export function codexWorkflowSkillConfig(
+  allowlist: ReadonlyArray<string>,
+  skills: ReadonlyArray<Pick<CodexSchema.V2SkillMetadata, "name" | "path">>,
+): Readonly<Record<string, Schema.Json>> {
+  const available = new Set(skills.map((skill) => skill.name));
+  const missing = allowlist.filter((skill) => !available.has(skill));
+  if (missing.length > 0) {
+    throw toProtocolError(`Assigned Codex skills are unavailable: ${missing.join(", ")}`);
+  }
+  const selected = new Set(allowlist);
+  return {
+    skills: {
+      config: skills.map((skill) => ({
+        path: skill.path.replace(/[\\/]SKILL\.md$/i, ""),
+        enabled: selected.has(skill.name),
+      })),
+    },
+  };
+}
+
+const isCodexProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
+
+/** Codex permissions for an agent conversation: read the machine, write only its own folder. */
+const AGENT_CONVERSATION_LAUNCH_ARGS = [
+  "-c",
+  'default_permissions="t3-agent-conversation"',
+  "-c",
+  'approval_policy="on-request"',
+  "-c",
+  'permissions.t3-agent-conversation.filesystem={ ":root"="read", ":minimal"="read", ":workspace_roots"={"."="write"}, ":tmpdir"="write", ":slash_tmp"="write" }',
+  "-c",
+  "permissions.t3-agent-conversation.network.enabled=true",
+  "-c",
+  "project_doc_max_bytes=0",
+  "-c",
+  "features.hooks=false",
+  "-c",
+  "features.apps=false",
+  "-c",
+  "features.multi_agent=false",
+];
 
 export const makeCodexAppServerSpawnCommand = Effect.fn(
   "CodexAdapter.makeCodexAppServerSpawnCommand",
@@ -2479,7 +2559,12 @@ export const openCodexAppServerClient: (
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
   const { command, unit } = yield* makeCodexAppServerSpawnCommand({
     command: binaryPath,
-    args,
+    args: input.runtimePolicy.detachedConversation
+      ? [...args, ...AGENT_CONVERSATION_LAUNCH_ARGS]
+      : args,
+    ...(input.runtimePolicy.detachedConversation && input.runtimePolicy.cwd !== null
+      ? { cwd: input.runtimePolicy.cwd }
+      : {}),
     env: environment,
     threadId: input.threadId,
   }).pipe(Effect.provideService(AgentScope, agentScope));
@@ -2668,6 +2753,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
+    workflowSkillIsolation: "native",
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
     requiresInstallationWhileRunning: true,
     viewedIdlePolicy: adapterOptions.viewedIdlePolicy ?? codexViewedIdlePolicy,
@@ -2772,6 +2858,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ProviderAdapter.ProviderAdapterEvent,
           ProviderAdapter.ProviderAdapterEventStreamError
         >();
+        let detachedConfig: Readonly<Record<string, Schema.Json>> = {};
         const initialized = yield* Ref.make(false);
         // After a timeout the session is retiring; waiters must not re-send to the hung app-server.
         const initializeTimeout = yield* Ref.make<
@@ -2852,6 +2939,46 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
+            if (input.runtimePolicy.detachedConversation) {
+              const profiles = yield* client
+                .request("permissionProfile/list", {
+                  cwd: input.runtimePolicy.cwd,
+                  limit: 100,
+                })
+                .pipe(withAppServerDeadline("permissionProfile/list"));
+              if (
+                !profiles.data.some(
+                  (profile) => profile.id === "t3-agent-conversation" && profile.allowed,
+                )
+              ) {
+                return yield* toProtocolError(
+                  "This Codex runtime cannot enforce agent conversation permissions. Update Codex before retrying.",
+                );
+              }
+              const { config } = yield* client
+                .request("config/read", {
+                  includeLayers: false,
+                  cwd: input.runtimePolicy.cwd,
+                })
+                .pipe(withAppServerDeadline("config/read"));
+              const isRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+              const disabledEntries = (value: unknown) =>
+                isRecord(value)
+                  ? Object.fromEntries(Object.keys(value).map((key) => [key, { enabled: false }]))
+                  : {};
+              // Turn off everything the user configured for their own Codex sessions.
+              detachedConfig = {
+                default_permissions: "t3-agent-conversation",
+                project_doc_max_bytes: 0,
+                ...(input.runtimePolicy.agentInstructions === undefined
+                  ? {}
+                  : { developer_instructions: input.runtimePolicy.agentInstructions }),
+                mcp_servers: disabledEntries(config.mcp_servers),
+                plugins: disabledEntries(config.plugins),
+                apps: { ...disabledEntries(config.apps), _default: { enabled: false } },
+                features: { apps: false, multi_agent: false, hooks: false },
+              };
+            }
             // Nothing waits for this lookup. Until it ends, the program counts as not replaced.
             if (client.watchProgram !== undefined) {
               yield* client.watchProgram.pipe(
@@ -2864,8 +2991,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             yield* Ref.set(initialized, true);
           }),
         );
-        // A failed open is discarded, so the next turn spawns the updated binary.
-        if (adapterOptions.compatibility !== undefined) yield* ensureInitialized;
         // Failing the event stream makes the session manager release this app-server.
         // Queue.fail lets readers take items already buffered before they see the failure.
         // Buffered events drain before the session manager drops this runtime; refuse work meanwhile.
@@ -2899,6 +3024,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
+        // A failed open is discarded, so the next turn spawns the updated binary.
+        if (adapterOptions.compatibility !== undefined) yield* ensureInitialized;
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -2931,7 +3058,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           cwd: string | null | undefined,
           codexServers: CodexMcpServerNames,
         ) {
-          if (threadId === null) return undefined;
+          if (threadId === null || input.runtimePolicy.detachedConversation) return undefined;
           const session = yield* mcpSessions.read(threadId);
           // Codex merges our entry into its own of that name, and one with both a command and a URL
           // fails the thread. Without its config, any name could clash.
@@ -2950,6 +3077,77 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             agent: "codex",
             cwd: cwd ?? process.cwd(),
             environment: codexMcpServerEnvironment(adapterOptions.environment),
+          });
+        });
+        // Skill isolation and an agent conversation's locked-down profile need the live skill list.
+        const resolveThreadRuntimeParams = Effect.fnUntraced(function* (
+          threadInput: Parameters<typeof codexThreadRuntimeParams>[0],
+        ) {
+          const policy =
+            threadInput.runtimePolicy ??
+            (input.threadId === threadInput.threadId ? input.runtimePolicy : undefined);
+          const allowlist = policy?.workflowSkillAllowlist;
+          if (allowlist === undefined && policy?.detachedConversation !== true) {
+            return codexThreadRuntimeParams(
+              policy?.agentMcpConnections ? { ...threadInput, runtimePolicy: policy } : threadInput,
+            );
+          }
+          yield* ensureInitialized;
+          let skillConfig: Readonly<Record<string, Schema.Json>> = {};
+          let nativeSkillPaths: ReadonlyArray<string> = [];
+          if (allowlist !== undefined) {
+            const cwd = policy?.cwd ?? input.runtimePolicy.cwd;
+            // Remote plugin skills arrive after initialize. Include them in the exclusions too.
+            yield* pluginSkillsReady;
+            const response = yield* client
+              .request("skills/list", cwd === null ? {} : { cwds: [cwd] })
+              .pipe(withAppServerDeadline("skills/list"));
+            const matchingEntry =
+              cwd === null ? undefined : response.data.find((entry) => entry.cwd === cwd);
+            const skills = matchingEntry?.skills ?? response.data.flatMap((entry) => entry.skills);
+            const disabled = threadInput.mcpSession?.tools?.disabledSkills ?? [];
+            const unavailable = allowlist.filter((name) => disabled.includes(name));
+            if (unavailable.length > 0)
+              return yield* toProtocolError(
+                `Assigned Codex skills are disabled: ${unavailable.join(", ")}`,
+              );
+            skillConfig = yield* Effect.try({
+              try: () => codexWorkflowSkillConfig(allowlist, skills),
+              catch: (cause) =>
+                isCodexProtocolError(cause)
+                  ? cause
+                  : toProtocolError("Failed to build the Codex skill configuration", cause),
+            });
+            nativeSkillPaths = skills
+              .filter((skill) => allowlist.includes(skill.name))
+              .map((skill) => skill.path.replace(/[\\/][^\\/]+$/, ""));
+          }
+          return codexThreadRuntimeParams({
+            ...threadInput,
+            ...(policy ? { runtimePolicy: policy } : {}),
+            extraConfig: {
+              ...skillConfig,
+              ...detachedConfig,
+              ...(policy?.detachedConversation
+                ? {
+                    permissions: {
+                      "t3-agent-conversation": {
+                        filesystem: {
+                          ":root": "read",
+                          ":minimal": "read",
+                          ":workspace_roots": { ".": "write" },
+                          ":tmpdir": "write",
+                          ":slash_tmp": "write",
+                          ...Object.fromEntries(
+                            nativeSkillPaths.map((directory) => [directory, "read"]),
+                          ),
+                        },
+                        network: { enabled: true },
+                      },
+                    },
+                  }
+                : {}),
+            },
           });
         });
         const waitForMentionedPlugin = (text: string) =>
@@ -5132,6 +5330,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           model: string,
         ) {
           yield* waitForMentionedPlugin(message.text);
+          // An agent conversation's sandbox only reaches its own folder, so copy attachments there.
+          const attachmentsDir =
+            input.runtimePolicy.detachedConversation &&
+            input.runtimePolicy.cwd !== null &&
+            message.attachments.length > 0
+              ? yield* retainConversationAttachments(
+                  fileSystem,
+                  message.attachments,
+                  serverConfig.attachmentsDir,
+                  input.runtimePolicy.cwd,
+                ).pipe(
+                  Effect.mapError((cause) =>
+                    toProtocolError("Could not prepare conversation attachments.", cause),
+                  ),
+                )
+              : serverConfig.attachmentsDir;
           const inputItems: Array<CodexSchema.V2UserInput> = [];
           const text = yield* providerMessageTextWithAttachmentPaths({
             text: codexSkillMentionText(message.text),
@@ -5169,7 +5383,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
             if (!sendAudio) continue;
             const path = resolveAttachmentPath({
-              attachmentsDir: serverConfig.attachmentsDir,
+              attachmentsDir,
               attachment,
             });
             if (path === null) continue;
@@ -7842,6 +8056,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const server = payload.serverName;
             const projectApproval: CodexMcpToolApproval | undefined =
               ownRequest === undefined &&
+              context.input.appThread.projectId !== null &&
               loadedConfig.get(payload.threadId)?.hasT3Mcp === true &&
               (server === CODEX_T3_MCP_SERVER || server === CODEX_T3_DIRECT_MCP_SERVER) &&
               tool !== undefined &&
@@ -9616,7 +9831,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               appThreadByNativeThread.set(threadId, turnInput.threadId);
               yield* reportStartupPhase();
             }
-            let mcpSession = yield* mcpSessions.read(turnInput.threadId);
+            let mcpSession = turnInput.runtimePolicy.detachedConversation
+              ? undefined
+              : yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const config = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
@@ -9669,15 +9886,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               yield* resumeNativeThread(threadId, mcpServerNames, reloadedSession, {
                 excludeTurns: true,
-                ...codexThreadRuntimeParams({
+                ...(yield* resolveThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   mcpToolRefresh: supportsMcpToolRefresh,
                   threadId: turnInput.threadId,
                   mcpSession: reloadedSession,
+                  runtimePolicy: turnInput.runtimePolicy,
                   mcpServerNames,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
-                }),
+                })),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
             const turnStartParams = yield* buildCodexTurnStartParams({
@@ -10145,17 +10363,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
                 backgroundCompactionEnabled,
               ]).pipe(
-                Effect.flatMap(([[mcpSession, mcpServerNames], backgroundCompaction]) =>
-                  resumeNativeThread(threadId, mcpServerNames, mcpSession, {
-                    excludeTurns: true,
-                    ...codexThreadRuntimeParams({
-                      backgroundCompaction,
-                      lateBackgroundCompaction: supportsCompactionThreshold,
-                      mcpToolRefresh: supportsMcpToolRefresh,
-                      threadId: providerThread.appThreadId,
-                      mcpSession,
-                      mcpServerNames,
-                    }),
+                Effect.flatMap(
+                  Effect.fnUntraced(function* ([
+                    [mcpSession, mcpServerNames],
+                    backgroundCompaction,
+                  ]) {
+                    return yield* resumeNativeThread(threadId, mcpServerNames, mcpSession, {
+                      excludeTurns: true,
+                      ...(yield* resolveThreadRuntimeParams({
+                        backgroundCompaction,
+                        lateBackgroundCompaction: supportsCompactionThreshold,
+                        mcpToolRefresh: supportsMcpToolRefresh,
+                        threadId: providerThread.appThreadId,
+                        mcpSession,
+                        mcpServerNames,
+                      })),
+                    });
                   }),
                 ),
                 Effect.andThen(request),
@@ -10360,42 +10583,48 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   backgroundCompactionEnabled,
                 ]),
               ),
-              Effect.flatMap(([[mcpSession, mcpServerNames], models, backgroundCompaction]) => {
-                const loadId = String(++loadSequence);
-                return client
-                  .request("thread/start", {
-                    ...withListenerOwner(
-                      codexThreadRuntimeParams({
-                        backgroundCompaction,
-                        lateBackgroundCompaction: supportsCompactionThreshold,
-                        mcpToolRefresh: supportsMcpToolRefresh,
-                        threadId: threadInput.threadId,
-                        mcpSession,
-                        mcpServerNames,
-                        modelSelection: threadInput.modelSelection,
-                        runtimePolicy: threadInput.runtimePolicy,
-                        reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                      }),
-                      loadId,
-                    ),
-                    threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? "subagent"
-                      : "user",
-                  })
-                  .pipe(
-                    Effect.tap((response) =>
-                      Effect.sync(() => {
-                        recordLoad(
-                          response.thread.id,
-                          mcpServerNames,
+              Effect.flatMap(
+                Effect.fnUntraced(function* ([
+                  [mcpSession, mcpServerNames],
+                  models,
+                  backgroundCompaction,
+                ]) {
+                  const loadId = String(++loadSequence);
+                  return yield* client
+                    .request("thread/start", {
+                      ...withListenerOwner(
+                        yield* resolveThreadRuntimeParams({
                           backgroundCompaction,
+                          lateBackgroundCompaction: supportsCompactionThreshold,
+                          mcpToolRefresh: supportsMcpToolRefresh,
+                          threadId: threadInput.threadId,
                           mcpSession,
-                          loadId,
-                        );
-                      }),
-                    ),
-                  );
-              }),
+                          mcpServerNames,
+                          modelSelection: threadInput.modelSelection,
+                          runtimePolicy: threadInput.runtimePolicy,
+                          reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
+                        }),
+                        loadId,
+                      ),
+                      threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                        ? "subagent"
+                        : "user",
+                    })
+                    .pipe(
+                      Effect.tap((response) =>
+                        Effect.sync(() => {
+                          recordLoad(
+                            response.thread.id,
+                            mcpServerNames,
+                            backgroundCompaction,
+                            mcpSession,
+                            loadId,
+                          );
+                        }),
+                      ),
+                    );
+                }),
+              ),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase().pipe(
@@ -10437,7 +10666,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               const resume = resumeNativeThread(nativeThreadId, mcpServerNames, mcpSession, {
                 excludeTurns: true,
-                ...codexThreadRuntimeParams({
+                ...(yield* resolveThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   mcpToolRefresh: supportsMcpToolRefresh,
@@ -10457,7 +10686,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...(threadInput.runtimePolicy === undefined
                     ? {}
                     : { runtimePolicy: threadInput.runtimePolicy }),
-                }),
+                })),
                 ...(threadInput.restartContinuationRunId === undefined ||
                 threadInput.runtimePolicy === undefined
                   ? {}
@@ -11837,14 +12066,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 );
                 yield* resumeNativeThread(threadId, mcpServerNames, mcpSession, {
                   excludeTurns: true,
-                  ...codexThreadRuntimeParams({
+                  ...(yield* resolveThreadRuntimeParams({
                     backgroundCompaction: asyncCompaction,
                     lateBackgroundCompaction: supportsCompactionThreshold,
                     mcpToolRefresh: supportsMcpToolRefresh,
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession,
                     mcpServerNames,
-                  }),
+                  })),
                 });
               }
               const response = yield* ensureInitialized.pipe(
@@ -11901,7 +12130,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...withListenerOwner(
-                  codexThreadRuntimeParams({
+                  yield* resolveThreadRuntimeParams({
                     backgroundCompaction: forkBackgroundCompaction,
                     lateBackgroundCompaction: supportsCompactionThreshold,
                     mcpToolRefresh: supportsMcpToolRefresh,

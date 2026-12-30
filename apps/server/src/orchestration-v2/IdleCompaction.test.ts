@@ -490,7 +490,7 @@ describe("IdleCompactionService", () => {
                   },
             projectSettingsOverrides: test.projectDisabled
               ? {
-                  [data.thread.projectId]: {
+                  [data.thread.projectId!]: {
                     providerInstances: { [selectedInstance]: { enabled: false } },
                   },
                 }
@@ -740,7 +740,7 @@ describe("IdleCompactionService", () => {
         prompt: "Check the build",
         enabled: true,
         schedule: { type: "interval", everyMs: test.nextRunInMs },
-        projectId: data.thread.projectId,
+        projectId: data.thread.projectId!,
         threadId,
         sendMode: "queue",
         threadMode: "threadMode" in test ? test.threadMode : "continue",

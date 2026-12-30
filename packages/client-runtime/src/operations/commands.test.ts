@@ -311,6 +311,7 @@ describe("V2 environment commands", () => {
         threadId: v2ThreadId,
         title: "Continue here",
         generateTitle: true,
+        workflowProfileId: "default",
         // A group draft's thread starts in its group.
         group: { id: "group-1", name: "Launch" },
         workspaceStrategy: {
@@ -1455,7 +1456,7 @@ describe("V2 environment commands", () => {
           interactionMode: "default",
           bootstrap: {
             existingThread: {
-              projectId: v2Projection.thread.projectId,
+              projectId: v2Projection.thread.projectId!,
               title: v2Projection.thread.title,
             },
             prepareWorktree: {
@@ -1498,8 +1499,8 @@ describe("V2 environment commands", () => {
           })),
         );
         expect(launches).toHaveLength(2);
-        expect(launches[0]?.reuseExistingThread).toBe(true);
-        expect(launches[1]?.reuseExistingThread).toBe(true);
+        expect(launches[0]).toMatchObject({ reuseExistingThread: true });
+        expect(launches[1]).toMatchObject({ reuseExistingThread: true });
       }).pipe(Effect.provide(layerTestRandom)),
   );
 });

@@ -609,7 +609,7 @@ export function ThreadBackgroundWorkScreen() {
   };
   const openPullRequest = useCallback(
     (link: ThreadPullRequestLink) => {
-      if (projectId === undefined) return;
+      if (projectId == null) return;
       navigation.replace("PullRequest", {
         environmentId,
         projectId,

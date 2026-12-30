@@ -567,7 +567,7 @@ export const make = Effect.gen(function* () {
       const thread = [...snapshot.threads, ...snapshot.archivedThreads].find(
         (candidate) => candidate.branch !== null,
       );
-      if (thread === undefined) return cwd;
+      if (thread?.projectId == null) return cwd;
       return Option.getOrUndefined(yield* readRow(thread.projectId))?.workspaceRoot ?? cwd;
     },
     (effect, cwd) => Effect.orElseSucceed(effect, () => cwd),

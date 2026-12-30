@@ -1635,7 +1635,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const live: ThreadCardLive = {
     hostPressure,
     onOpenPullRequest: (pr) => {
-      if (selectionMode) return;
+      if (selectionMode || thread.projectId === null) return;
       if (pr.opensList) {
         navigation.push("ThreadPullRequests", {
           environmentId: thread.environmentId,

@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AgentConversations,
-  AgentModeTabs,
-  conversationModeAtom,
-} from "../agents/AgentConversations";
+import { AgentConversations, conversationModeAtom } from "../agents/AgentConversations";
 import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
@@ -176,7 +172,29 @@ function NewTaskHeader(props: {
   );
 }
 
-export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRouteParams | undefined>) {
+export function NewTaskRouteScreen(props: StaticScreenProps<NewTaskRouteParams | undefined>) {
+  const mode = useAtomValue(conversationModeAtom);
+  const params = props.route.params;
+  const gt = useGT();
+  const navigation = useNavigation();
+  // A share, draft or deep link has a code destination even while browsing agents.
+  if (mode === "agents" && !(params && Object.values(params).some(Boolean))) {
+    return (
+      <>
+        <AppBar
+          title={gt`Agents`}
+          onBack={() =>
+            navigation.canGoBack() ? navigation.goBack() : navigation.getParent()?.goBack()
+          }
+        />
+        <AgentConversations restoreSelection={false} />
+      </>
+    );
+  }
+  return <CodeNewTaskRouteScreen {...props} />;
+}
+
+function CodeNewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRouteParams | undefined>) {
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();

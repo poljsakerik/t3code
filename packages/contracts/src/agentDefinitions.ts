@@ -39,7 +39,7 @@ export const AgentMcpConnection = Schema.Struct({
 });
 export type AgentMcpConnection = typeof AgentMcpConnection.Type;
 export const AgentMcpConnections = Schema.Record(
-  TrimmedNonEmptyString.check(Schema.isPattern(/^(?!t3-code$)[a-zA-Z][a-zA-Z0-9_-]*$/)),
+  TrimmedNonEmptyString.check(Schema.isPattern(/^(?!t3-code(?:-direct)?$)[a-zA-Z][a-zA-Z0-9_-]*$/)),
   AgentMcpConnection,
 );
 export type AgentMcpConnections = typeof AgentMcpConnections.Type;

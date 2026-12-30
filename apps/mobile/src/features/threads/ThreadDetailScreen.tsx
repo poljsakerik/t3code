@@ -1,3 +1,4 @@
+import { RequestReviewControl } from "./RequestReviewControl";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -1850,6 +1851,16 @@ function ThreadDetailBody(
     statusLines,
     footer: props.missingWorkspace ? (
       <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
+    ) : props.serverConfig?.agentConversations &&
+      props.canOperateThread &&
+      !isProviderSubagent &&
+      props.selectedThread.projectId !== null &&
+      !props.selectedThread.workflow ? (
+      <RequestReviewControl
+        key={selectedThreadKey}
+        environmentId={props.environmentId}
+        threadId={props.selectedThread.id}
+      />
     ) : null,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree:

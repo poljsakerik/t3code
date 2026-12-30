@@ -277,6 +277,39 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
 );
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
+  it.effect("uses only the saved agent configuration for detached conversations", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const definition = {
+        id: "writer",
+        name: "Writer",
+        instructions: "Write clearly.",
+        skills: ["writing"],
+        mcpConnections: { docs: { url: "https://docs.example/mcp", description: "Docs" } },
+        modelSelection,
+      };
+      const resolved = yield* policy.resolve({
+        thread: {
+          ...makeThread({ now, worktreePath: null }),
+          projectId: null,
+          agent: {
+            owner: { agentId: "writer", sourceProjectId: projectId, name: "Writer" },
+            definition,
+            directory: "/managed/writer",
+          },
+        },
+        modelSelection,
+      });
+      assert.equal(resolved.cwd, "/managed/writer");
+      assert.equal(resolved.agentInstructions, "Write clearly.");
+      assert.deepEqual(resolved.agentMcpConnections, definition.mcpConnections);
+      assert.deepEqual(resolved.workflowSkillAllowlist, ["writing"]);
+      assert.isTrue(resolved.detachedConversation);
+      assert.equal(resolved.approvalPolicy, "on-request");
+    }),
+  );
+
   it.effect("runs a mode the provider does not offer in Supervised", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;

@@ -107,6 +107,7 @@ export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
+  readonly agentConversation?: boolean;
   readonly canFind?: boolean;
   /** Labs pop-out windows are on, or the thread has a window to return from. */
   readonly canPopout?: boolean;
@@ -296,6 +297,7 @@ function snoozeChildren(
 /** Thread identifiers first, then workspace details. */
 function copyChildren(
   branch: string | null,
+  agentConversation: boolean | undefined,
   resolve: MessageResolver,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return [
@@ -310,12 +312,16 @@ function copyChildren(
           },
         ]
       : []),
-    {
-      id: "copy-path",
-      label: resolve(msg({ context: "copy the file path" })`Path`),
-      icon: "folder",
-      separatorBefore: !branch,
-    },
+    ...(agentConversation
+      ? []
+      : [
+          {
+            id: "copy-path" as const,
+            label: resolve(msg({ context: "copy the file path" })`Path`),
+            icon: "folder",
+            separatorBefore: !branch,
+          },
+        ]),
   ];
 }
 
@@ -517,7 +523,9 @@ export function buildSidebarThreadMenuItems(
       {
         id: "copy",
         label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
-        children: copyChildren(state.branch, resolve).map(({ icon: _icon, ...child }) => child),
+        children: copyChildren(state.branch, state.agentConversation, resolve).map(
+          ({ icon: _icon, ...child }) => child,
+        ),
       },
     ],
     [
@@ -690,7 +698,7 @@ export function buildThreadActionMenuItems(
       id: "copy",
       label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
       icon: "copy",
-      children: copyChildren(state.branch, resolve),
+      children: copyChildren(state.branch, state.agentConversation, resolve),
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
     {

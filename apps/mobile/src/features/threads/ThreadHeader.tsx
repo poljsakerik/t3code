@@ -61,7 +61,8 @@ export function ThreadHeader(props: {
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
-  const gitMenu = useThreadGitMenuDefinition(props.gitControls);
+  const projectGitMenu = useThreadGitMenuDefinition(props.gitControls);
+  const gitMenu = props.thread?.agent ? null : projectGitMenu;
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serversMenu = useThreadServersMenu(

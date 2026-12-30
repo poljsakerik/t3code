@@ -1,3 +1,4 @@
+import { retainConversationAttachments } from "../../agents/AgentConversationResources.ts";
 import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import * as Layer from "effect/Layer";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -3118,6 +3119,10 @@ const subagentInstructions =
     });
 
 export function makeClaudeQueryOptions(input: {
+  readonly detachedConversation?: boolean;
+  readonly conversationSkillDirectories?: ReadonlyArray<string>;
+  readonly agentInstructions?: string | undefined;
+  readonly agentMcpConnections?: ProviderAdapter.ProviderAdapterRuntimePolicy["agentMcpConnections"];
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
   readonly nativeThreadId: string;
@@ -3142,6 +3147,7 @@ export function makeClaudeQueryOptions(input: {
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
+  readonly skills?: ReadonlyArray<string>;
   readonly permissionMode?: PermissionMode;
   readonly canUseTool?: CanUseTool;
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
@@ -3254,6 +3260,16 @@ export function makeClaudeQueryOptions(input: {
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
       : input.environment;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
+  const agentMcpServers = Object.fromEntries(
+    Object.entries(input.agentMcpConnections ?? {}).map(([name, connection]) => [
+      name,
+      {
+        type: "http" as const,
+        url: connection.url,
+        ...(connection.headers === undefined ? {} : { headers: { ...connection.headers } }),
+      },
+    ]),
+  );
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -3275,6 +3291,7 @@ export function makeClaudeQueryOptions(input: {
     ...(input.resumeSessionAt === undefined ? {} : { resumeSessionAt: input.resumeSessionAt }),
     ...(input.allowedTools === undefined ? {} : { allowedTools: [...input.allowedTools] }),
     ...(input.disallowedTools === undefined ? {} : { disallowedTools: [...input.disallowedTools] }),
+    ...(input.skills === undefined ? {} : { skills: [...input.skills] }),
     ...(input.canUseTool === undefined ? {} : { canUseTool: input.canUseTool }),
     ...(input.allowDangerouslySkipPermissions === true
       ? { allowDangerouslySkipPermissions: true }
@@ -3302,7 +3319,9 @@ export function makeClaudeQueryOptions(input: {
       ? { pathToClaudeCodeExecutable: input.settings.binaryPath }
       : {}),
     ...(environment === undefined ? {} : { env: environment }),
-    ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    ...(input.mcpServers === undefined && input.agentMcpConnections === undefined
+      ? {}
+      : { mcpServers: { ...agentMcpServers, ...input.mcpServers } }),
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
@@ -3357,6 +3376,48 @@ export function makeClaudeQueryOptions(input: {
       : { plugins: pluginDirectories.map((path) => ({ type: "local" as const, path })) }),
     ...(Object.keys(extraArgs).length === 0 ? {} : { extraArgs }),
   };
+  if (input.detachedConversation && input.cwd !== null) {
+    return {
+      ...options,
+      cwd: input.cwd,
+      additionalDirectories: [],
+      settingSources: [],
+      mcpServers: agentMcpServers,
+      strictMcpConfig: true,
+      plugins: [],
+      extraArgs: {},
+      systemPrompt: input.agentInstructions ?? "",
+      permissionMode: "default",
+      allowDangerouslySkipPermissions: false,
+      allowedTools: [],
+      tools: ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Skill", "AskUserQuestion"],
+      settings: { disableAllHooks: true },
+      sandbox: {
+        enabled: true,
+        failIfUnavailable: true,
+        allowUnsandboxedCommands: true,
+        autoAllowBashIfSandboxed: true,
+        filesystem: {
+          allowRead: [
+            input.cwd,
+            ...(input.conversationSkillDirectories ?? []),
+            "/usr",
+            "/bin",
+            "/System",
+            "/Library",
+          ],
+          allowWrite: [input.cwd],
+        },
+        network: {
+          allowedDomains: ["*"],
+          deniedDomains: [],
+          strictAllowlist: false,
+          allowAllUnixSockets: false,
+          allowLocalBinding: false,
+        },
+      },
+    };
+  }
   const additionalDirectories = [
     ...(input.cwd === null ? [] : [input.cwd]),
     ...(input.workspace?.extraRoots ?? []),
@@ -4814,6 +4875,8 @@ export function claudeEffectiveQueryPolicyKey(
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
     readonly sdkSettings?: ClaudeSdkSettings;
+    readonly workflowSkillAllowlist?: ReadonlyArray<string> | undefined;
+    readonly agentMcpConnections?: ProviderAdapter.ProviderAdapterRuntimePolicy["agentMcpConnections"];
     /** Identifies the workspace variables: a process keeps the ones it started with. */
     readonly environmentKey?: string;
   },
@@ -4830,6 +4893,8 @@ export function claudeEffectiveQueryPolicyKey(
         : { allowedTools: mcpOverrides.allowedTools }),
     }),
     mcpServers: mcpOverrides.mcpServers,
+    workflowSkillAllowlist: mcpOverrides.workflowSkillAllowlist,
+    agentMcpConnections: mcpOverrides.agentMcpConnections,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
   });
@@ -7632,12 +7697,37 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     return "";
   });
 
-  const userInvocableSkills = (cwd: string | null, hookSkills?: Set<string>) =>
+  const conversationAttachments = (
+    policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+    attachments: ReadonlyArray<ChatAttachment>,
+  ) =>
+    policy.detachedConversation && policy.cwd !== null && attachments.length !== 0
+      ? retainConversationAttachments(fileSystem, attachments, attachmentsDir, policy.cwd).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CLAUDE_PROVIDER,
+                detail: "Could not prepare conversation attachments.",
+                payload: cause,
+              }),
+          ),
+        )
+      : Effect.succeed(attachmentsDir);
+
+  const userInvocableSkills = (
+    policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+    hookSkills?: Set<string>,
+  ) =>
     discoverClaudeSkills(
       adapterOptions.settings,
-      cwd ?? undefined,
+      policy.cwd ?? undefined,
       adapterOptions.environment,
     ).pipe(
+      Effect.map((skills) =>
+        policy.workflowSkillAllowlist === undefined
+          ? skills
+          : skills.filter((skill) => policy.workflowSkillAllowlist?.includes(skill.name)),
+      ),
       Effect.tap((skills) =>
         Effect.sync(() => {
           hookSkills?.clear();
@@ -7763,6 +7853,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
+    workflowSkillIsolation: "native",
     getCapabilities: Effect.fn("ClaudeAdapter.getCapabilities")(function () {
       return Effect.succeed(ClaudeProviderCapabilities);
     }),
@@ -17251,7 +17342,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
-          let mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          let mcpSession = turnInput.runtimePolicy.detachedConversation
+            ? undefined
+            : yield* mcpSessions.read(turnInput.threadId);
           if (mcpSession?.refreshGatewayTools && !isClaudeProviderContinuationTurn(turnInput)) {
             mcpSession = yield* mcpSession.refreshGatewayTools(turnInput.appThread);
           }
@@ -17274,14 +17367,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
-          const mcpOverrides = claudeMcpQueryOverrides({
-            mcpSession,
-            readOnlySandbox:
-              sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
-            ...(queryPolicy.allowedTools === undefined
-              ? {}
-              : { allowedTools: queryPolicy.allowedTools }),
-          });
+          const mcpOverrides = {
+            workflowSkillAllowlist: turnInput.runtimePolicy.workflowSkillAllowlist,
+            agentMcpConnections: turnInput.runtimePolicy.agentMcpConnections,
+            ...claudeMcpQueryOverrides({
+              mcpSession,
+              readOnlySandbox:
+                sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
+              ...(queryPolicy.allowedTools === undefined
+                ? {}
+                : { allowedTools: queryPolicy.allowedTools }),
+            }),
+          };
           const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(
             turnInput.runtimePolicy,
           );
@@ -17565,6 +17662,43 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          let conversationSkillDirectories: ReadonlyArray<string> = [];
+          if (
+            turnInput.runtimePolicy.detachedConversation &&
+            turnInput.runtimePolicy.workflowSkillAllowlist?.length
+          ) {
+            const skills = yield* discoverClaudeSkills(
+              adapterOptions.settings,
+              turnInput.runtimePolicy.cwd ?? undefined,
+              adapterOptions.environment,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+            const selected = turnInput.runtimePolicy.workflowSkillAllowlist ?? [];
+            const missing = selected.filter(
+              (name) => !skills.some((skill) => skill.name === name && skill.enabled),
+            );
+            if (missing.length > 0)
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CLAUDE_PROVIDER,
+                detail: `Assigned Claude skills are unavailable: ${missing.join(", ")}`,
+              });
+            conversationSkillDirectories = yield* Effect.forEach(
+              skills.filter((skill) => selected.includes(skill.name)),
+              (skill) =>
+                fileSystem.realPath(path.dirname(skill.path)).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver: CLAUDE_PROVIDER,
+                        detail: `Could not open skill ${skill.name}`,
+                        payload: cause,
+                      }),
+                  ),
+                ),
+            );
+          }
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -17574,6 +17708,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             resume: shouldResume,
             ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
             cwd: turnInput.runtimePolicy.cwd,
+            ...(turnInput.runtimePolicy.detachedConversation
+              ? {
+                  detachedConversation: true,
+                  conversationSkillDirectories,
+                  agentInstructions: turnInput.runtimePolicy.agentInstructions,
+                }
+              : {}),
+            agentMcpConnections: turnInput.runtimePolicy.agentMcpConnections,
+            ...(turnInput.runtimePolicy.workflowSkillAllowlist === undefined
+              ? {}
+              : { skills: turnInput.runtimePolicy.workflowSkillAllowlist }),
             ...(turnInput.runtimePolicy.workspace === undefined
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
@@ -18083,10 +18228,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // Plain prompts can launch Claude while skill discovery runs; promotion still needs the
             // installed names cached before the turn begins accepting steers.
-            const loadTurnSkills = userInvocableSkills(
-              turnInput.runtimePolicy.cwd,
-              hookSkills,
-            ).pipe(
+            const loadTurnSkills = userInvocableSkills(turnInput.runtimePolicy, hookSkills).pipe(
               Effect.tap((loaded) =>
                 Effect.sync(() => {
                   runningTurnSkills.set(turnInput.providerThread.id, {
@@ -18144,7 +18286,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                                 .length,
                           }),
                       attachments: turnInput.message.attachments,
-                      attachmentsDir,
+                      attachmentsDir: yield* conversationAttachments(
+                        turnInput.runtimePolicy,
+                        turnInput.message.attachments,
+                      ),
                       fileSystem,
                       pdfReservation,
                       ...(skills === undefined ? {} : { skills }),
@@ -18738,7 +18883,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
             if (hasClaudeSkillMention(turnInput.message.text)) {
-              const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
+              const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy);
               if (steerInvokesClaudeSkill(turnInput.message.text, skills)) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver: CLAUDE_PROVIDER,
@@ -18793,7 +18938,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // "now" can interrupt a reply or a tool that cannot move to the background.
               priority: "next",
               uuid: steerUuid,
-              attachmentsDir,
+              attachmentsDir: yield* conversationAttachments(
+                currentTurn.input.runtimePolicy,
+                turnInput.message.attachments,
+              ),
               fileSystem,
               pdfReservation,
             }).pipe(

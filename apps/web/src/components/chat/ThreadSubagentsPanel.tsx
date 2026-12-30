@@ -486,7 +486,7 @@ function SubagentRowItem(props: {
       : undefined;
   const driver = provider?.driver ?? subagent?.driver;
   const childProject =
-    childShell?.projectId !== undefined ? ctx.projectsById.get(childShell.projectId) : undefined;
+    childShell?.projectId != null ? ctx.projectsById.get(childShell.projectId) : undefined;
   const metadata = resolveSubagentMetadata(
     {
       model: subagent?.model ?? null,
@@ -1006,7 +1006,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           threadRef,
           currentThread,
           currentProject:
-            currentThread?.projectId !== undefined
+            currentThread?.projectId != null
               ? projectsById.get(currentThread.projectId)
               : undefined,
           projectsById,

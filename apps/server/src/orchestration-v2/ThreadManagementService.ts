@@ -1145,6 +1145,7 @@ const make = Effect.gen(function* () {
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer, a receipt replay without a target turn and a compaction need no workspace.
     if (
+      target.thread.projectId !== null &&
       !replaysWithoutTarget &&
       dispatchMode.type !== "steer_active" &&
       !isCompactionCommandMessage({
@@ -1154,7 +1155,7 @@ const make = Effect.gen(function* () {
       })
     ) {
       yield* worktreeRestore
-        .restore(target.thread)
+        .restore({ ...target.thread, projectId: target.thread.projectId })
         .pipe(
           Effect.catch((cause) =>
             hasReceipt(input.commandId).pipe(
@@ -2177,7 +2178,7 @@ const make = Effect.gen(function* () {
     "orchestrationV2.threadManagement.closeThread",
   )(function* (input) {
     const shell = input.byOwnAgent ? yield* orchestrator.getThreadShell(input.threadId) : null;
-    if (shell != null && shell.activeRunId !== null) {
+    if (shell?.projectId != null && shell.activeRunId !== null) {
       // Whatever cancels this request also cancels an older one, so only the newest waits.
       yield* closeAfterRun({
         action: input.action,

@@ -2,15 +2,21 @@ import { useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, Switch, View } from "react-native";
 import {
   CommandId,
-  reviewableRun,
-  agentDefinitionKey,
-  type AgentDefinitionGetInput,
   type EnvironmentId,
   type ProjectId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+} from "@t3tools/contracts/baseSchemas";
+import { reviewableRun } from "@t3tools/contracts/orchestrationV2";
+import {
+  agentDefinitionKey,
+  type AgentDefinitionGetInput,
+} from "@t3tools/contracts/agentDefinitions";
+import { useGT } from "gt-react-native";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { AppText } from "../../components/ui/AppText";
 import { uuidv4 } from "../../lib/uuid";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -20,6 +26,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 
 export function RequestReviewControl(props: { environmentId: EnvironmentId; threadId: ThreadId }) {
+  const gt = useGT();
   const projection = useQuietThreadStructure({
     environmentId: props.environmentId,
     threadId: props.threadId,
@@ -34,7 +41,7 @@ export function RequestReviewControl(props: { environmentId: EnvironmentId; thre
           className="min-h-11 items-center justify-center"
           onPress={() => setOpen(true)}
         >
-          <AppText className="text-sm text-foreground-secondary">Request review</AppText>
+          <AppText className="text-sm text-foreground-secondary">{gt`Request review`}</AppText>
         </Pressable>
       ) : null}
       {open && projection && projection.thread.projectId !== null ? (
@@ -56,6 +63,7 @@ function RequestReviewModal(props: {
   runId: RunId | null;
   onClose: () => void;
 }) {
+  const gt = useGT();
   const catalog = useEnvironmentQuery(
     projectEnvironment.agentCatalog({
       environmentId: props.environmentId,
@@ -94,9 +102,9 @@ function RequestReviewModal(props: {
     busyRef.current = false;
     setBusy(false);
     if (result._tag === "Success") props.onClose();
-    else {
+    else if (!isAtomCommandInterrupted(result)) {
       const cause = squashAtomCommandFailure(result);
-      setError(cause instanceof Error ? cause.message : "Could not start reviews. Try again.");
+      setError(cause instanceof Error ? cause.message : gt`Could not start reviews. Try again.`);
     }
   };
   return (
@@ -107,28 +115,26 @@ function RequestReviewModal(props: {
           contentContainerStyle={{ padding: 24, gap: 16 }}
         >
           <AppText accessibilityRole="header" className="text-xl font-t3-semibold">
-            Request a review
+            {gt`Request a review`}
           </AppText>
           <AppText className="text-foreground-secondary">
-            Select agents to review this task in parallel. Open each reviewer in the conversation to
-            read its findings.
+            {gt`Select agents to review this task in parallel. Open each reviewer in the conversation to read its findings.`}
           </AppText>
           {!props.runId ? (
-            <AppText>Wait for the latest task and its agents to finish.</AppText>
+            <AppText>{gt`Wait for the latest task and its agents to finish.`}</AppText>
           ) : null}
           {catalog.error ? (
             <>
               <AppText accessibilityRole="alert">{catalog.error}</AppText>
               <Pressable accessibilityRole="button" onPress={catalog.refresh}>
-                <AppText>Try again</AppText>
+                <AppText>{gt`Try again`}</AppText>
               </Pressable>
             </>
           ) : !catalog.data ? (
-            <AppText>Loading agents…</AppText>
+            <AppText>{gt`Loading agents…`}</AppText>
           ) : catalog.data.groups.every((group) => group.agents.length === 0 && !group.error) ? (
             <AppText>
-              No agents are configured in this environment. Add agents in the web or desktop app,
-              then return here.
+              {gt`No agents are configured in this environment. Add agents in the web or desktop app, then return here.`}
             </AppText>
           ) : (
             catalog.data.groups.map((group) =>
@@ -184,7 +190,9 @@ function RequestReviewModal(props: {
             className="min-h-12 items-center justify-center rounded-xl bg-subtle disabled:opacity-50"
             onPress={() => void start()}
           >
-            <AppText>{busy ? "Starting reviews…" : `Start reviews (${selected.size})`}</AppText>
+            <AppText>
+              {busy ? gt`Starting reviews…` : gt`Start reviews (${{ count: selected.size }})`}
+            </AppText>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -192,7 +200,7 @@ function RequestReviewModal(props: {
             className="min-h-11 items-center justify-center"
             onPress={close}
           >
-            <AppText>Cancel</AppText>
+            <AppText>{gt`Cancel`}</AppText>
           </Pressable>
         </ScrollView>
       </View>

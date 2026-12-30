@@ -140,7 +140,10 @@ type HistoryRow = Pick<
     readonly persistentOutput?: boolean;
     readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
     readonly text?: string | undefined;
-    readonly phase?: AssistantMessagePhase | undefined;
+    readonly phase?:
+      | AssistantMessagePhase
+      | Extract<OrchestrationV2TurnItem, { type: "workflow_verification" }>["phase"]
+      | undefined;
     readonly delivery?: string | undefined;
     readonly streaming?: boolean | undefined;
     readonly attachments?: ReadonlyArray<unknown> | undefined;
@@ -395,7 +398,11 @@ function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
       kind: "assistant",
       id: String(row.sourceItemId),
       text: item.text ?? "",
-      ...(item.phase === undefined ? {} : { phase: item.phase }),
+      ...(item.phase === "commentary" ||
+      item.phase === "final_answer" ||
+      item.phase === "partial_answer"
+        ? { phase: item.phase }
+        : {}),
       ...(item.delivery === "async" ? { delivery: "async" as const } : {}),
     };
   }

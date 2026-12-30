@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
-import { ResolvedWorkflowAgent } from "./workflow.ts";
+import { ResolvedWorkflowAgent } from "./verifiedWorkflow.ts";
 
 const decodeWorkflowAgent = Schema.decodeUnknownSync(ResolvedWorkflowAgent);
 

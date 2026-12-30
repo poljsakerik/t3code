@@ -337,6 +337,7 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
   if (
     !thread?.worktreePath ||
+    thread.projectId === null ||
     thread.lineage.sideChat ||
     config?.environment.capabilities.threadProjectFromScratch !== true
   ) {
@@ -537,10 +538,15 @@ export function useThreadActions() {
       failureTitle: msg("Failed to undo archive"),
     });
 
+    const archivedProjectId = thread.projectId;
     if (shouldNavigateToDraft && !navigatedDuringArchive) {
+      if (archivedProjectId === null) {
+        await router.navigate({ to: "/agents" });
+        return archiveResult;
+      }
       const navigationResult = await settlePromise(() =>
         handleNewThread(
-          readNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)),
+          readNewThreadProjectRef(scopeProjectRef(thread.environmentId, archivedProjectId)),
         ),
       );
       if (navigationResult._tag === "Failure") {
@@ -615,16 +621,18 @@ export function useThreadActions() {
       ...archivedThreads.filter((entry) => !liveThreadIds.has(entry.id)),
     ];
     const threadProject =
-      readProject({
-        environmentId: threadRef.environmentId,
-        projectId: thread.projectId,
-      }) ??
-      (archivedThread !== null
-        ? readArchivedProject({
+      thread.projectId === null
+        ? null
+        : (readProject({
             environmentId: threadRef.environmentId,
             projectId: thread.projectId,
-          })
-        : null);
+          }) ??
+          (archivedThread !== null
+            ? readArchivedProject({
+                environmentId: threadRef.environmentId,
+                projectId: thread.projectId,
+              })
+            : null));
     const deletedIds =
       opts.deletedThreadKeys && opts.deletedThreadKeys.size > 0
         ? new Set<ThreadId>(
@@ -819,10 +827,11 @@ export function useThreadActions() {
       clearComposerDraftForThread(sideChatRef);
       removeThreadDetailsExpanded(sideChatRef);
     }
-    clearProjectDraftThreadById(
-      scopeProjectRef(threadRef.environmentId, thread.projectId),
-      threadRef,
-    );
+    if (thread.projectId !== null)
+      clearProjectDraftThreadById(
+        scopeProjectRef(threadRef.environmentId, thread.projectId),
+        threadRef,
+      );
     clearTerminalUiState(threadRef);
     clearDeletedThreadPanelState(threadRef);
 

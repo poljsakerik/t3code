@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Eve source discovery is a standalone Node API, independent of Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- Eve source discovery is a standalone Node API, independent of Effect.
 /**
  * Adapted from vercel/eve, packages/eve/src/discover/discover-agent.ts
  * https://github.com/vercel/eve/blob/505601b3f448a20aecc133e5d132d70c2ec3ee35/packages/eve/src/discover/discover-agent.ts

@@ -1,3 +1,4 @@
+import { AgentMcpConnections } from "@t3tools/contracts/agentDefinitions";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
 import * as NodeCrypto from "node:crypto";
 
@@ -71,6 +72,9 @@ export const ProviderAdapterRuntimeWorkspace = Schema.Struct({
 export type ProviderAdapterRuntimeWorkspace = typeof ProviderAdapterRuntimeWorkspace.Type;
 
 export const ProviderAdapterRuntimePolicy = Schema.Struct({
+  detachedConversation: Schema.optional(Schema.Boolean),
+  agentInstructions: Schema.optional(Schema.String),
+  agentMcpConnections: Schema.optional(AgentMcpConnections),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),
@@ -1202,6 +1206,8 @@ export class ProviderAdapter extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
+    /** Whether the adapter can enforce an exclusive native skill list. */
+    readonly workflowSkillIsolation?: "native";
     /**
      * Completes once the provider instance behind this adapter is torn down (settings change,
      * disable, removal). Sessions it opened are dead from then on and must not be reused.

@@ -403,7 +403,7 @@ it.effect(
         const send = yield* ThreadMessageIntake.makeAttachmentSender;
         return yield* send({
           retryable: true,
-          projectId: thread.projectId,
+          projectId: thread.projectId!,
           threadId: thread.id,
           commandId,
           messageId: MessageId.make("message-rejected-send"),

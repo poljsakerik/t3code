@@ -1991,7 +1991,19 @@ const make = Effect.gen(function* () {
   const loadCallerRecords = <K extends "runs">(threadId: ThreadId, fields: ReadonlyArray<K>) =>
     loadThreadRecords(threadId, fields, {
       runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
-    }).pipe(Effect.mapError((error) => ToolFailures.atStage(error, "caller")));
+    }).pipe(
+      Effect.flatMap((parent) =>
+        parent.thread.projectId === null
+          ? Effect.fail(
+              failure("capability_denied", "Project tools are unavailable in agent conversations."),
+            )
+          : Effect.succeed({
+              ...parent,
+              thread: { ...parent.thread, projectId: parent.thread.projectId },
+            }),
+      ),
+      Effect.mapError((error) => ToolFailures.atStage(error, "caller")),
+    );
 
   // A dispatcher thread holds thousands of tasks, each with its full prompt; read only the ones named.
   const loadTasks = (threadId: ThreadId, taskIds: ReadonlyArray<NodeId>) =>
@@ -2041,7 +2053,7 @@ const make = Effect.gen(function* () {
   ) =>
     projectId !== undefined
       ? Effect.succeed(projectId)
-      : parent !== undefined
+      : parent?.thread.projectId != null
         ? Effect.succeed(parent.thread.projectId)
         : Effect.fail(missing);
 
@@ -2061,6 +2073,11 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} was not found.`,
       );
     }
+    if (shell.projectId === null)
+      return yield* failure(
+        "capability_denied",
+        "Project tools are unavailable in agent conversations.",
+      );
     return yield* threadManagement
       .getProjectThreadRecords(
         { projectId: shell.projectId, threadId },
@@ -2075,11 +2092,19 @@ const make = Effect.gen(function* () {
   >(scope: McpInvocationScope, threadId: ThreadId, callerFields: ReadonlyArray<K>) {
     const caller = yield* loadCaller(scope, callerFields);
     // Only the thread row: the caller's own record holds just its active runs.
-    const target: Pick<OrchestrationV2ThreadProjection, "thread"> =
+    const target =
       caller.parent !== undefined && threadId === caller.parent.thread.id
         ? caller.parent
         : yield* loadTargetThread(scope, threadId);
-    return { ...caller, target } as const;
+    if (target.thread.projectId === null)
+      return yield* failure(
+        "capability_denied",
+        "Project tools are unavailable in agent conversations.",
+      );
+    return {
+      ...caller,
+      target: { ...target, thread: { ...target.thread, projectId: target.thread.projectId } },
+    } as const;
   });
 
   /** Cross-thread writes require a live caller run; stale session credentials cannot authorize them. */
@@ -2176,6 +2201,11 @@ const make = Effect.gen(function* () {
           : `Thread ${threadId} was not found.`,
       );
     }
+    if (shell.projectId === null)
+      return yield* failure(
+        "capability_denied",
+        "Project tools are unavailable in agent conversations.",
+      );
     const input = { projectId: shell.projectId, threadId: shell.id };
     // Acknowledging a caller's child-task result matches it against every run and transfer.
     if (
@@ -2219,12 +2249,14 @@ const make = Effect.gen(function* () {
   const parentWorkspaceCwd = (parent: Pick<OrchestrationV2ThreadProjection, "thread">) =>
     parent.thread.worktreePath
       ? Effect.succeed(parent.thread.worktreePath)
-      : projects.getById(parent.thread.projectId).pipe(
-          Effect.map((project) =>
-            Option.getOrUndefined(Option.map(project, ({ workspaceRoot }) => workspaceRoot)),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        );
+      : parent.thread.projectId === null
+        ? Effect.succeed(parent.thread.agent?.directory)
+        : projects.getById(parent.thread.projectId).pipe(
+            Effect.map((project) =>
+              Option.getOrUndefined(Option.map(project, ({ workspaceRoot }) => workspaceRoot)),
+            ),
+            Effect.orElseSucceed(() => undefined),
+          );
 
   const scanWorkspace = (
     instanceId: ServerProvider["instanceId"],

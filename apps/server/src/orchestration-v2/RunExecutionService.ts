@@ -1090,7 +1090,7 @@ export const layer: Layer.Layer<
           ...input.rootNode,
           status: persistedStatus,
           completedAt,
-          checkpointScopeId: input.checkpointScope.id,
+          checkpointScopeId: input.checkpointScope?.id ?? null,
         };
         const finalizedProviderThread: OrchestrationV2ProviderThread = {
           ...input.providerThread,
@@ -1137,18 +1137,21 @@ export const layer: Layer.Layer<
           // Stored usage is never older than this run's snapshot, and a report that arrived
           // after the turn settled may only be in the store.
           keepStoredContextUsage: true,
-          effects: [
-            {
-              id: `effect:checkpoint.capture:${input.run.id}`,
-              commandId: checkpointCaptureCommandId,
-              threadId: input.run.threadId,
-              request: {
-                type: "checkpoint.capture" as const,
-                runId: input.run.id,
-                scopeId: input.checkpointScope.id,
-              },
-            },
-          ],
+          effects:
+            input.checkpointScope === null
+              ? []
+              : [
+                  {
+                    id: `effect:checkpoint.capture:${input.run.id}`,
+                    commandId: checkpointCaptureCommandId,
+                    threadId: input.run.threadId,
+                    request: {
+                      type: "checkpoint.capture" as const,
+                      runId: input.run.id,
+                      scopeId: input.checkpointScope.id,
+                    },
+                  },
+                ],
           events: [
             ...cascadedSubagentEvents,
             ...handoffEvents,
@@ -1372,7 +1375,7 @@ export const layer: Layer.Layer<
       input: RunBaselineInput,
     ) {
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
-      if (input.appThread.lineage.sideChat === true) return;
+      if (input.appThread.lineage.sideChat === true || input.checkpointScope === null) return;
       yield* checkpointService
         .captureBaseline({
           scope: input.checkpointScope,
@@ -2089,13 +2092,15 @@ export const layer: Layer.Layer<
         const withMessageMediaSizes = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
         ) {
+          const mediaRoot = input.checkpointScope?.cwd ?? input.appThread.agent?.directory;
+          if (mediaRoot === undefined) return event;
           if (
             event.type === "message.updated" &&
             event.message.role === "assistant" &&
             !event.message.streaming &&
             event.message.mediaSizes === undefined
           ) {
-            const mediaSizes = yield* readMediaSizes(event.message.text, input.checkpointScope.cwd);
+            const mediaSizes = yield* readMediaSizes(event.message.text, mediaRoot);
             return mediaSizes === undefined
               ? event
               : { ...event, message: { ...event.message, mediaSizes } };
@@ -2106,10 +2111,7 @@ export const layer: Layer.Layer<
             !event.turnItem.streaming &&
             event.turnItem.mediaSizes === undefined
           ) {
-            const mediaSizes = yield* readMediaSizes(
-              event.turnItem.text,
-              input.checkpointScope.cwd,
-            );
+            const mediaSizes = yield* readMediaSizes(event.turnItem.text, mediaRoot);
             return mediaSizes === undefined
               ? event
               : { ...event, turnItem: { ...event.turnItem, mediaSizes } };
@@ -2122,7 +2124,7 @@ export const layer: Layer.Layer<
             event.turnItem.viewedImageDimensions === undefined
           ) {
             const viewedImageDimensions = yield* readWithinDeadline(
-              readViewedImageSize(event.turnItem.viewedImagePath, input.checkpointScope.cwd),
+              readViewedImageSize(event.turnItem.viewedImagePath, mediaRoot),
             );
             return viewedImageDimensions
               ? { ...event, turnItem: { ...event.turnItem, viewedImageDimensions } }
@@ -2279,6 +2281,7 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
+            ...(workflowCandidateRunId === undefined ? {} : { workflowCandidateRunId }),
             ...(observedAt === null ? {} : { observedAt }),
             ...(writesDelayed ? { keepLaterEnd: true } : {}),
             ...(isRootProviderThreadUpdate

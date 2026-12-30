@@ -103,7 +103,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
         : ((yield* threads.getThreadShell(caller.threadId).pipe(Effect.mapError(storageError))) ??
           undefined);
     const project =
-      thread === undefined
+      thread?.projectId == null
         ? undefined
         : Option.getOrUndefined(
             yield* projects.getById(thread.projectId).pipe(Effect.mapError(storageError)),

@@ -1,3 +1,4 @@
+import { AgentModeTabs } from "../agents/AgentConversations";
 import {
   createListedThreadGroupsCache,
   createThreadGroupDestinationsCache,
@@ -1015,6 +1016,7 @@ export function HomeScreen(props: HomeScreenProps) {
               }}
             >
               <View className="w-full max-w-[430px]">
+                <AgentModeTabs />
                 <EmptyState
                   title={emptyState.title}
                   detail={emptyState.detail}
@@ -1053,6 +1055,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const listHeader = (
     <>
       {topSpacer}
+      <AgentModeTabs />
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

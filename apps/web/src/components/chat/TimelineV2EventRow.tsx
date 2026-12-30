@@ -21,6 +21,9 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     ctx.retryableWorkspacePreparationRunIds.has(item.runId)
       ? item.runId
       : null;
+  if (item.type === "workflow_verification") {
+    return <WorkflowVerificationCard item={item} />;
+  }
   if (item.type === "subagent") {
     const disclosure = row.agentDisclosure;
     const Chevron = disclosure?.expanded ? ChevronUpIcon : ChevronDownIcon;

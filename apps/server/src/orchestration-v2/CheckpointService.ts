@@ -202,13 +202,13 @@ export interface CheckpointServiceV2Shape {
    */
   readonly repositoryScopes: (input: {
     readonly rootScope: OrchestrationV2CheckpointScope;
-    readonly projectId: ProjectId;
+    readonly projectId: ProjectId | null;
     readonly worktreePath: string | null;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope>>;
   /** As `repositoryScopes`, but null when the folders cannot be read: a rewind must not guess. */
   readonly repositoryScopesIfReadable: (input: {
     readonly rootScope: OrchestrationV2CheckpointScope;
-    readonly projectId: ProjectId;
+    readonly projectId: ProjectId | null;
     readonly worktreePath: string | null;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope> | null>;
   readonly nestedScopePaths: (
@@ -1326,9 +1326,14 @@ export const layer: Layer.Layer<
     const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
       Effect.fn("CheckpointService.repositoryScopes")(
         function* (input) {
-          const workspace = yield* workspaceFolders.forThread(input);
+          if (input.projectId === null) return [];
+          const workspace = yield* workspaceFolders.forThread({
+            ...input,
+            projectId: input.projectId,
+          });
           const submodules = yield* workspaceFolders.submodules({
             ...input,
+            projectId: input.projectId,
             folders: workspace.folders,
           });
           return yield* Effect.forEach(

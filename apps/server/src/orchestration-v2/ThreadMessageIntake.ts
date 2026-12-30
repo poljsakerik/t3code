@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+import { AgentConversationLauncher } from "../agents/AgentConversationLaunch.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";

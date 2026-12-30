@@ -469,7 +469,7 @@ it.effect("a link answer holds only the follow-up that requested it", () =>
 
     const wait = (targetRunId: RunId) =>
       a.threads.waitForThread({
-        projectId: projection.thread.projectId,
+        projectId: projection.thread.projectId!,
         threadId,
         runId: targetRunId,
         untilDelegatedWorkSettled: true,

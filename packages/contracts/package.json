@@ -7,6 +7,8 @@
   ],
   "type": "module",
   "exports": {
+    "./agentDefinitions": "./src/agentDefinitions.ts",
+    "./verifiedWorkflow": "./src/verifiedWorkflow.ts",
     "./acpRegistry": "./src/acpRegistry.ts",
     "./agentFeedback": "./src/agentFeedback.ts",
     "./agentSessions": "./src/agentSessions.ts",

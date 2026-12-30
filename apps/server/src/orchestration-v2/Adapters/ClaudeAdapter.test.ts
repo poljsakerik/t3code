@@ -14987,3 +14987,83 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     );
   });
 });
+
+it("isolates detached Claude configuration from global integrations and project instructions", () => {
+  const options = ClaudeAdapter.makeClaudeQueryOptions({
+    nativeThreadId: "writer-session",
+    resume: false,
+    cwd: "/managed/writer",
+    detachedConversation: true,
+    agentInstructions: "Write clearly.",
+    modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+    mcpServers: { unrelated: { command: "unrelated-server" } },
+    allowedTools: ["mcp__unrelated__*"],
+    permissionMode: "bypassPermissions",
+    allowDangerouslySkipPermissions: true,
+  });
+  assert.equal(options.systemPrompt, "Write clearly.");
+  assert.deepEqual(options.settingSources, []);
+  assert.deepEqual(options.mcpServers, {});
+  assert.deepEqual(options.additionalDirectories, []);
+  assert.deepEqual(options.allowedTools, []);
+  assert.equal(options.permissionMode, "default");
+  assert.isFalse(options.allowDangerouslySkipPermissions);
+  assert.isTrue(options.sandbox?.failIfUnavailable);
+  assert.isTrue(options.sandbox?.allowUnsandboxedCommands);
+  assert.isUndefined(options.sandbox?.filesystem?.denyRead);
+  assert.deepEqual(options.sandbox?.network?.allowedDomains, ["*"]);
+  assert.deepEqual(options.sandbox?.network?.deniedDomains, []);
+  assert.isFalse(options.sandbox?.network?.strictAllowlist);
+  assert.isTrue(
+    ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy({
+      cwd: "/managed/writer",
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      detachedConversation: true,
+      approvalPolicy: "on-request",
+    }).installPermissionCallback,
+  );
+});
+
+describe.each([true, false])("%s", (detachedConversation) => {
+  it(`passes authored MCPs to Claude (detached: ${detachedConversation})`, () => {
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
+      nativeThreadId: "mcp-session",
+      resume: false,
+      cwd: "/managed/conversation",
+      detachedConversation,
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      agentMcpConnections: {
+        docs: {
+          url: "https://docs.example/mcp",
+          description: "Docs",
+          headers: { Authorization: "Bearer test" },
+        },
+      },
+      mcpServers: { "t3-code": { type: "http", url: "http://localhost:8000/mcp" } },
+    });
+    assert.deepEqual(options.mcpServers?.docs, {
+      type: "http",
+      url: "https://docs.example/mcp",
+      headers: { Authorization: "Bearer test" },
+    });
+    if (detachedConversation) {
+      assert.isUndefined(options.mcpServers?.["t3-code"]);
+      assert.isTrue(options.strictMcpConfig);
+    } else {
+      assert.isDefined(options.mcpServers?.["t3-code"]);
+    }
+  });
+});
+
+it.effect("starts a workflow reviewer without waiting for Claude's init inventory", () =>
+  Effect.gen(function* () {
+    const h = yield* makeClaudeHarness({
+      runtimePolicy: { workflowSkillAllowlist: ["impeccable:impeccable"] },
+    });
+    yield* h.startTurn("Review the changes.");
+    assert.lengthOf(h.claude.offers(), 1);
+    assert.deepEqual(h.claude.latestOptions()?.skills, ["impeccable:impeccable"]);
+    yield* h.finishTurn();
+  }).pipe(Effect.provide(layerAdapterTest)),
+);

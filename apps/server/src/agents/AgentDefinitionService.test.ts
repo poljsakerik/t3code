@@ -1,9 +1,10 @@
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { ProcessRunner, ProcessSpawnError } from "../processRunner.ts";
-import * as NodeOS from "node:os";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, vi } from "vite-plus/test";
 import { AgentDefinitionService, layer } from "./AgentDefinitionService.ts";
-import { ProjectId, agentDefinitionKey } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { agentDefinitionKey } from "@t3tools/contracts/agentDefinitions";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -15,12 +16,6 @@ import * as Path from "effect/Path";
 
 import { discoverAgentDefinitions } from "./AgentDefinitionService.ts";
 
-vi.mock("node:os", async (importOriginal) => {
-  const os = await importOriginal<typeof NodeOS>();
-  return { ...os, homedir: vi.fn(os.homedir) };
-});
-
-afterEach(() => vi.mocked(NodeOS.homedir).mockReset());
 const listAllProjects = vi.fn(() => Effect.succeed<ReadonlyArray<ProjectStore.ProjectRow>>([]));
 afterEach(() => listAllProjects.mockReset());
 
@@ -259,7 +254,11 @@ const installer = Layer.effect(
 const serviceLayer = layer.pipe(
   Layer.provide(installer),
   Layer.provide(
-    Layer.mock(ProjectStore.ProjectStoreV2)({
+    Layer.succeed(ProjectStore.ProjectStoreV2, {
+      apply: () => Effect.die("Unexpected project change"),
+      findActiveByWorkspaceRoot: () => Effect.succeedNone,
+      getShell: () => Effect.succeedNone,
+      listShells: () => Effect.succeed([]),
       list: () => listAllProjects(),
       get: (projectId) =>
         Effect.succeed(
@@ -270,6 +269,8 @@ const serviceLayer = layer.pipe(
                 title: "Test",
                 workspaceRoot: projectId,
                 defaultModelSelection: null,
+                hasCustomTitle: false,
+                trackedFolders: [],
                 defaultThreadEnvMode: null,
                 autoPull: false,
                 faviconPath: null,
@@ -300,49 +301,52 @@ it.layer(serviceLayer)("project agent catalog", (it) => {
         const current = yield* fixture(definitions);
         const other = yield* fixture(definitions);
         const deleted = yield* fixture(definitions);
-        vi.mocked(NodeOS.homedir).mockReturnValue(home);
-        listAllProjects.mockReturnValue(
-          Effect.succeed(
-            [
-              [other, "Another project", null],
-              [current, "Current project", null],
-              [deleted, "Deleted project", "2026-01-01T00:00:00.000Z"],
-              [home, "Registered home", null],
-              ["missing", "Unavailable project", null],
-            ].map(([root, name, deletedAt]) => ({
-              projectId: ProjectId.make(root!),
-              title: name!,
-              workspaceRoot: root!,
-              defaultModelSelection: null,
-              defaultThreadEnvMode: null,
-              autoPull: false,
-              faviconPath: null,
-              projectIcon: null,
-              scripts: [],
-              pinnedAt: null,
-              archivedAt: null,
-              createdAt: "2026-01-01T00:00:00.000Z",
-              updatedAt: "2026-01-01T00:00:00.000Z",
-              deletedAt: deletedAt ?? null,
-            })),
-          ),
-        );
-        const catalog = yield* service.catalog({ projectId: ProjectId.make(current) });
-        expect(catalog.groups.map(({ name }) => name)).toEqual([
-          "Current project",
-          "Global",
-          "Another project",
-          "Unavailable project",
-        ]);
-        expect(catalog.groups.slice(0, 3).map(({ agents }) => agents[0]?.id)).toEqual([
-          ".t3/agents/reviewer",
-          ".t3/agents/reviewer",
-          ".t3/agents/reviewer",
-        ]);
-        expect(catalog.groups[3]).toMatchObject({
-          agents: [],
-          error: "Project missing was not found.",
-        });
+        yield* Effect.gen(function* () {
+          listAllProjects.mockReturnValue(
+            Effect.succeed(
+              [
+                [other, "Another project", null],
+                [current, "Current project", null],
+                [deleted, "Deleted project", "2026-01-01T00:00:00.000Z"],
+                [home, "Registered home", null],
+                ["missing", "Unavailable project", null],
+              ].map(([root, name, deletedAt]) => ({
+                projectId: ProjectId.make(root!),
+                title: name!,
+                workspaceRoot: root!,
+                defaultModelSelection: null,
+                hasCustomTitle: false,
+                trackedFolders: [],
+                defaultThreadEnvMode: null,
+                autoPull: false,
+                faviconPath: null,
+                projectIcon: null,
+                scripts: [],
+                pinnedAt: null,
+                archivedAt: null,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                deletedAt: deletedAt ?? null,
+              })),
+            ),
+          );
+          const catalog = yield* service.catalog({ projectId: ProjectId.make(current) });
+          expect(catalog.groups.map(({ name }) => name)).toEqual([
+            "Current project",
+            "Global",
+            "Another project",
+            "Unavailable project",
+          ]);
+          expect(catalog.groups.slice(0, 3).map(({ agents }) => agents[0]?.id)).toEqual([
+            ".t3/agents/reviewer",
+            ".t3/agents/reviewer",
+            ".t3/agents/reviewer",
+          ]);
+          expect(catalog.groups[3]).toMatchObject({
+            agents: [],
+            error: "Project missing was not found.",
+          });
+        }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
       }).pipe(Effect.scoped),
   );
 
@@ -358,19 +362,20 @@ it.layer(serviceLayer)("project agent catalog", (it) => {
         ".t3/agents/reviewer/instructions.md": "Project review instructions.",
         ".t3/agents/reviewer/skills/checklist/SKILL.md": "Check the public API.",
       });
-      vi.mocked(NodeOS.homedir).mockReturnValue(home);
-      const globalRef = { agentId: ".t3/agents/reviewer" };
-      const projectRef = { projectId: ProjectId.make(project), agentId: ".t3/agents/reviewer" };
-      const global = yield* service.resolve(globalRef);
-      const local = yield* service.resolve(projectRef);
-      expect(global.id).toBe(agentDefinitionKey(globalRef));
-      expect(local.id).toBe(agentDefinitionKey(projectRef));
-      expect(global.id).not.toBe(local.id);
-      expect(global.instructions).toBe("Global review instructions.");
-      expect(global.modelSelection.instanceId).toBe("claudeAgent");
-      expect(local.instructions).toContain("Project review instructions.");
-      expect(local.instructions).toContain("Check the public API.");
-      expect(local.modelSelection.instanceId).toBe("codex");
+      yield* Effect.gen(function* () {
+        const globalRef = { agentId: ".t3/agents/reviewer" };
+        const projectRef = { projectId: ProjectId.make(project), agentId: ".t3/agents/reviewer" };
+        const global = yield* service.resolve(globalRef);
+        const local = yield* service.resolve(projectRef);
+        expect(global.id).toBe(agentDefinitionKey(globalRef));
+        expect(local.id).toBe(agentDefinitionKey(projectRef));
+        expect(global.id).not.toBe(local.id);
+        expect(global.instructions).toBe("Global review instructions.");
+        expect(global.modelSelection.instanceId).toBe("claudeAgent");
+        expect(local.instructions).toContain("Project review instructions.");
+        expect(local.instructions).toContain("Check the public API.");
+        expect(local.modelSelection.instanceId).toBe("codex");
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
     }).pipe(Effect.scoped),
   );
 
@@ -476,13 +481,14 @@ it.layer(serviceLayer)("project agent catalog", (it) => {
         ".t3/agents/assistant/instructions.md": "Global assistant.",
         ".t3/agents/assistant/subagents/reviewer/instructions.md": "Review work.",
       });
-      vi.mocked(NodeOS.homedir).mockReturnValue(home);
-      const result = yield* service.list({});
-      expect(result.scope).toBe("global");
-      expect(result.agents.map(({ id }) => id)).toEqual([
-        ".t3/agents/assistant",
-        ".t3/agents/assistant/subagents/reviewer",
-      ]);
+      yield* Effect.gen(function* () {
+        const result = yield* service.list({});
+        expect(result.scope).toBe("global");
+        expect(result.agents.map(({ id }) => id)).toEqual([
+          ".t3/agents/assistant",
+          ".t3/agents/assistant/subagents/reviewer",
+        ]);
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
     }).pipe(Effect.scoped),
   );
 
@@ -495,10 +501,11 @@ it.layer(serviceLayer)("project agent catalog", (it) => {
       const workspace = yield* fixture({});
       const alias = path.join(workspace, "home");
       yield* fs.symlink(home, alias);
-      vi.mocked(NodeOS.homedir).mockReturnValue(home);
-      const global = yield* service.list({});
-      expect(yield* service.list({ projectId: ProjectId.make(alias) })).toEqual(global);
-      expect(global.scope).toBe("global");
+      yield* Effect.gen(function* () {
+        const global = yield* service.list({});
+        expect(yield* service.list({ projectId: ProjectId.make(alias) })).toEqual(global);
+        expect(global.scope).toBe("global");
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
     }).pipe(Effect.scoped),
   );
 
@@ -507,18 +514,21 @@ it.layer(serviceLayer)("project agent catalog", (it) => {
       const service = yield* AgentDefinitionService;
       const home = yield* fixture({ ".t3/agents/global/instructions.md": "Global." });
       const project = yield* fixture({ ".t3/agents/local/instructions.md": "Local." });
-      vi.mocked(NodeOS.homedir).mockReturnValue(home);
-      const result = yield* service.list({ projectId: ProjectId.make(project) });
-      expect(result.scope).toBe("project");
-      expect(result.agents.map(({ name }) => name)).toEqual(["local"]);
+      yield* Effect.gen(function* () {
+        const result = yield* service.list({ projectId: ProjectId.make(project) });
+        expect(result.scope).toBe("project");
+        expect(result.agents.map(({ name }) => name)).toEqual(["local"]);
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
     }).pipe(Effect.scoped),
   );
 
   it.effect("returns an empty global group when the home directory has no agents", () =>
     Effect.gen(function* () {
       const service = yield* AgentDefinitionService;
-      vi.mocked(NodeOS.homedir).mockReturnValue(yield* fixture({}));
-      expect(yield* service.list({})).toEqual({ scope: "global", agents: [] });
+      const home = yield* fixture({});
+      yield* Effect.gen(function* () {
+        expect(yield* service.list({})).toEqual({ scope: "global", agents: [] });
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
     }).pipe(Effect.scoped),
   );
 
@@ -554,9 +564,11 @@ it.layer(serviceLayer)("project agent catalog", (it) => {
   it.effect("creates global agents in the environment home", () =>
     Effect.gen(function* () {
       const service = yield* AgentDefinitionService;
-      vi.mocked(NodeOS.homedir).mockReturnValue(yield* fixture({}));
-      const agent = yield* service.create({ name: "assistant", instructions: "Help out." });
-      expect((yield* service.list({})).agents).toEqual([agent]);
+      const home = yield* fixture({});
+      yield* Effect.gen(function* () {
+        const agent = yield* service.create({ name: "assistant", instructions: "Help out." });
+        expect((yield* service.list({})).agents).toEqual([agent]);
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
     }).pipe(Effect.scoped),
   );
 

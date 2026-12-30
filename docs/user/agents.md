@@ -28,10 +28,13 @@ Each agent chooses its provider and model in `agent.ts`:
 ```ts
 export default {
   model: "anthropic/claude-sonnet-4-6",
+  effort: "high",
 };
 ```
 
-Use `openai/<model>` for the Codex harness or `anthropic/<model>` for the Claude Code harness. These select the environment's default instance of that provider and use its existing authentication, including subscriptions. The thread's model picker does not override an agent's selection. The configuration supports `model` and an optional `description`; Eve API model objects and runtime capability settings are unsupported. An Eve `defineAgent(...)` export is also accepted when the project has Eve installed.
+Set `effort` to `low`, `medium` or `high` for models that support it. T3 maps this to Codex `reasoningEffort` or Claude Code `effort`. Omit it to keep the provider default.
+
+Use `openai/<model>` for the Codex harness or `anthropic/<model>` for the Claude Code harness. These select the environment's default instance of that provider and use its existing authentication, including subscriptions. The thread's model picker does not override an agent's selection. The configuration supports `model` and optional `description` and `effort` fields; Eve API model objects and runtime capability settings are unsupported. An Eve `defineAgent(...)` export is also accepted when the project has Eve installed.
 
 Agent configuration modules are trusted project code. Starting a conversation or creating a workflow evaluates them and saves a snapshot; edits apply to newly created conversations and workflows. See [Verified workflows](verified-workflows.md#configuration) for stage configuration and skill restrictions.
 

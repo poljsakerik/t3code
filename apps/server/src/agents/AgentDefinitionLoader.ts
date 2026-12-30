@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 const AgentConfiguration = Schema.Struct({
   model: Schema.String.check(Schema.isPattern(/^(?:openai|anthropic)\/[^\s/]+$/)),
   description: Schema.optional(Schema.String),
+  effort: Schema.optional(Schema.Literals(["low", "medium", "high"])),
 });
 const decodeConfiguration = Schema.decodeUnknownEffect(AgentConfiguration, {
   onExcessProperty: "error",
@@ -200,7 +201,7 @@ export const loadAgentDefinition = Effect.fn("loadAgentDefinition")(
           : new AgentDefinitionError({
               path: configPath,
               message:
-                "Agent configuration must declare an openai/<model> or anthropic/<model> string. Only model and description are supported by the T3 harness; executable Eve model and capability settings are not supported.",
+                "Agent configuration must declare an openai/<model> or anthropic/<model> string. Only model, description and effort (low, medium or high) are supported by the T3 harness; executable Eve model and capability settings are not supported.",
               cause,
             }),
       ),
@@ -218,6 +219,16 @@ export const loadAgentDefinition = Effect.fn("loadAgentDefinition")(
       modelSelection: {
         instanceId: ProviderInstanceId.make(provider === "anthropic" ? "claudeAgent" : "codex"),
         model: model!,
+        ...(configuration.effort === undefined
+          ? {}
+          : {
+              options: [
+                {
+                  id: provider === "anthropic" ? "effort" : "reasoningEffort",
+                  value: configuration.effort,
+                },
+              ],
+            }),
       },
     });
   },

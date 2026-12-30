@@ -74,12 +74,15 @@ Each `agent.ts` exports an Eve-style configuration:
 ```ts
 export default {
   model: "anthropic/claude-sonnet-4-6",
+  effort: "high",
 };
 ```
 
+Set `effort` to `low`, `medium` or `high` for models that support it. T3 maps this to Codex `reasoningEffort` or Claude Code `effort`. Omit it to keep the provider default.
+
 Use `openai/<model>` for Codex or `anthropic/<model>` for Claude Code. Agents always use their configured provider and model, including follow-ups and revisions; the thread's model selection does not override them. Different workflow stages can use different providers. T3 uses the environment's default provider instances and existing harness authentication, including Claude subscriptions. It does not run Eve's model runtime.
 
-Configuration modules support `model` and an optional `description`. Eve API model objects and runtime capability settings are rejected. An Eve `defineAgent(...)` export works when Eve is installed in the project. T3 evaluates configuration when creating a workflow and snapshots the resolved definitions, so edits apply to new workflows. Existing saved workflows without agent model selections retain their previous behavior.
+Configuration modules support `model` and optional `description` and `effort` fields. Eve API model objects and runtime capability settings are rejected. An Eve `defineAgent(...)` export works when Eve is installed in the project. T3 evaluates configuration when creating a workflow and snapshots the resolved definitions, so edits apply to new workflows. Existing saved workflows without agent model selections retain their previous behavior.
 
 Skills added through **Agents → Edit agent → Skills**, or placed in `skills/<name>/SKILL.md`, belong to that agent. Their instructions are included when a new workflow is created, and their supporting files remain available in the skill folder. All workflow roles can use these attached skills.
 

@@ -26,6 +26,19 @@ it.layer(NodeServices.layer)("AgentDefinitionLoader", (it) => {
     ["openai", "codex", "gpt-5.4"],
     ["anthropic", "claudeAgent", "claude-sonnet-4-6"],
   ] as const)("%s", (provider, instanceId, model) => {
+    it.effect(`maps effort to the ${provider} harness option`, () =>
+      Effect.gen(function* () {
+        const { root, definition } = yield* fixture({
+          "agent.ts": `export default { model: "${provider}/${model}", effort: "high" };`,
+          "instructions.md": "Review.",
+        });
+        const { modelSelection } = yield* loadAgentDefinition(root, definition);
+        assert.deepEqual(modelSelection.options, [
+          { id: provider === "anthropic" ? "effort" : "reasoningEffort", value: "high" },
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect(`loads ${provider} configuration into a reusable harness definition`, () =>
       Effect.gen(function* () {
         const { root, definition } = yield* fixture({
@@ -62,7 +75,10 @@ it.layer(NodeServices.layer)("AgentDefinitionLoader", (it) => {
       const resolved = yield* loadAgentDefinition(root, definition);
       assert.deepEqual(resolved.skills, []);
       assert.include(resolved.instructions, "Use references/layout.md");
-      assert.include(resolved.instructions, `${definition.directory}/skills/impeccable`);
+      assert.include(
+        resolved.instructions.replaceAll("\\", "/"),
+        `${definition.directory}/skills/impeccable`,
+      );
       assert.notInclude(resolved.instructions, "Other agent's skill.");
       yield* fs.remove(`${root}/${definition.directory}/skills/impeccable`, { recursive: true });
       assert.equal((yield* loadAgentDefinition(root, definition)).instructions, "Review.");
@@ -220,6 +236,11 @@ it.layer(NodeServices.layer)("AgentDefinitionLoader", (it) => {
         "agent.ts":
           'export default { model: { provider: "anthropic", modelId: "claude", doGenerate() {} } };',
       },
+      /configuration must declare/,
+    ],
+    [
+      "invalid effort",
+      { "agent.ts": 'export default { model: "openai/gpt-5.4", effort: "invalid" };' },
       /configuration must declare/,
     ],
     [

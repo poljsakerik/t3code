@@ -2,7 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   type ResolvedWorkflowProfile,
   type ThreadWorkflowState,
@@ -18,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { collectReviewerResult } from "./Reviewer.ts";
+import { workflowAwaitsDelegates, workflowImplementerInstructions } from "./WorkflowSubagents.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import {
@@ -324,7 +328,7 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
       messageId: MessageId.make(
         `message:workflow:${encodeURIComponent(input.projection.thread.id)}:${nextWorkflow.revision}:revision`,
       ),
-      text: `${profile.implementer.instructions}\n\n${revisionFeedback({ checks: input.checks, reviews: input.reviews })}`,
+      text: `${workflowImplementerInstructions(profile)}\n\n${revisionFeedback({ checks: input.checks, reviews: input.reviews })}`,
       attachments: [],
       modelSelection: profile.implementer.modelSelection ?? input.projection.thread.modelSelection,
       dispatchMode: { type: "start_immediately" },
@@ -430,6 +434,8 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
       return;
     }
 
+    // A follow-up sent to a delegate during the review can still edit; compare once it ends.
+    if (workflowAwaitsDelegates(input.projection)) return;
     const digest = yield* workspaceDigest(input.workflow.workspaceRoot);
     if (digest !== input.workflow.workspaceDigest) {
       yield* markNeedsHuman({
@@ -497,6 +503,8 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
       return;
     }
     if (workflow.status !== "checking" && candidate.checkpointId === null) return;
+    // Delegates share the checkout, and the last result starts one more implementer turn.
+    if (workflowAwaitsDelegates(projection)) return;
 
     let checking = workflow;
     if (workflow.status !== "checking") {
@@ -558,7 +566,12 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
       }
       if (
         active.has(event.threadId) &&
-        (event.type === "run.updated" || event.type === "checkpoint.captured")
+        (event.type === "run.updated" ||
+          event.type === "checkpoint.captured" ||
+          (event.type === "subagent.updated" &&
+            event.payload.origin === "app_owned" &&
+            event.payload.role !== "Reviewer" &&
+            !isOrchestrationV2WorkActive(event.payload.status)))
       ) {
         return schedule(event.threadId);
       }

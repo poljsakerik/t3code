@@ -47,6 +47,14 @@ export const ResolvedWorkflowAgent = Schema.Struct({
 });
 export type ResolvedWorkflowAgent = typeof ResolvedWorkflowAgent.Type;
 
+/** An agent the implementer may delegate to, frozen with the profile. */
+export const ResolvedWorkflowSubagent = Schema.Struct({
+  agent: ResolvedAgentDefinition,
+  /** One child thread per workflow and agent, instead of a new one for each task. */
+  reuseThread: Schema.Boolean,
+});
+export type ResolvedWorkflowSubagent = typeof ResolvedWorkflowSubagent.Type;
+
 export const WorkflowCheckDefinition = Schema.Struct({
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
@@ -101,6 +109,7 @@ export const ResolvedWorkflowProfile = Schema.Struct({
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
   implementer: ResolvedWorkflowAgent,
+  subagents: Schema.optional(Schema.Array(ResolvedWorkflowSubagent)),
   reviewers: Schema.Array(ResolvedWorkflowAgent).check(Schema.isMinLength(1)),
   checks: Schema.Array(WorkflowCheckDefinition).check(Schema.isMinLength(1)),
   limits: WorkflowLimits,

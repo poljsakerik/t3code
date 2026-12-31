@@ -198,6 +198,10 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   task: OrchestratorMcpPrompt,
+  agent: Schema.optional(TrimmedNonEmptyString).annotate({
+    description:
+      "Only a name your workflow instructions list as a named subagent. It runs with its own setup in your checkout. Omit `target` and `isolation`.",
+  }),
   // Some providers send the whole target object as JSON text.
   target: Schema.optional(
     Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),

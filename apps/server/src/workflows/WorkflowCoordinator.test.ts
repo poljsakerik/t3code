@@ -166,7 +166,7 @@ describe.each(
             Effect.gen(function* () {
               const projection =
                 id === parentId
-                  ? { thread: { id, workflow: current } }
+                  ? { thread: { id, workflow: current }, runs: [], subagents: [] }
                   : {
                       thread: {
                         id,
@@ -307,6 +307,7 @@ it.effect("marks workflow launch failures as needs-human without launching a rep
         Effect.succeed({
           thread: { id: threadId, workflow },
           runs: [{ id: workflow.candidateRunId, status: "completed" }],
+          subagents: [],
         } as unknown as OrchestrationV2ThreadProjection),
       dispatch: (command) => {
         if (command.type === "workflow.update" && command.workflow.status === "reviewing") {
@@ -342,5 +343,83 @@ it.effect("marks workflow launch failures as needs-human without launching a rep
     assert.equal(result.workflow.status, "needs_human");
     assert.include(result.workflow.terminalReason ?? "", "Could not start reviewers");
     assert.isEmpty(result.workflow.reviews);
+  }),
+);
+
+it.effect("checks the workspace only after delegated work and its results are settled", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("workflow-delegates");
+    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    const reads = yield* Queue.unbounded<void>();
+    const commands = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
+    const profile = {
+      ...workflow.profile!,
+      subagents: [{ agent: { ...agent("assets"), description: "Makes art" }, reuseThread: true }],
+    };
+    let current: ThreadWorkflowState = { ...workflow, profile, status: "implementing" };
+    let delegate = "running";
+    let undelivered = false;
+    const threads: WorkflowThreads = {
+      getThreadProjection: () =>
+        Queue.offer(reads, undefined).pipe(
+          Effect.as({
+            thread: { id: threadId, workflow: current },
+            runs: [
+              {
+                id: RunId.make("run-1"),
+                status: "completed",
+                checkpointId: "checkpoint-1",
+                delegatedCompletion: {
+                  disposition: "open",
+                  delivery: undelivered ? { taskIds: ["task-1"] } : null,
+                },
+              },
+            ],
+            subagents: [{ origin: "app_owned", role: null, status: delegate }],
+          } as unknown as OrchestrationV2ThreadProjection),
+        ),
+      dispatch: (command) => {
+        if (command.type === "workflow.update") current = command.workflow;
+        return Queue.offer(commands, command).pipe(Effect.as({ sequence: 1, storedEvents: [] }));
+      },
+      streamDomainEvents: Stream.fromQueue(events),
+    };
+    const processes: ProcessRunner["Service"] = {
+      run: () =>
+        Effect.succeed({
+          stdout: "",
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(1),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        }),
+    };
+    yield* start(threads, processes, [threadId]);
+    yield* Queue.take(reads);
+
+    // A failed delegate is settled work, but the implementer has not heard about it yet.
+    delegate = "failed";
+    undelivered = true;
+    yield* Queue.offer(events, {
+      type: "subagent.updated",
+      threadId,
+      payload: { origin: "app_owned", role: null, status: "failed" },
+    } as unknown as OrchestrationV2DomainEvent);
+    yield* Queue.take(reads);
+
+    undelivered = false;
+    yield* Queue.offer(events, { type: "run.updated", threadId } as OrchestrationV2DomainEvent);
+    const first = yield* Queue.take(commands);
+    assert.isTrue(first.type === "workflow.update" && first.workflow.status === "checking");
+    // Three passes, and only the last one started the checks.
+    assert.equal(yield* Queue.size(reads), 1);
+
+    let command = first;
+    while (command.type !== "message.dispatch") command = yield* Queue.take(commands);
+    assert.include(command.text, "`assets`: Makes art");
+    assert.notInclude(command.text, "Act as assets.");
   }),
 );

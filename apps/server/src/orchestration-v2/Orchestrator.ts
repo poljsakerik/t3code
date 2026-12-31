@@ -1,5 +1,8 @@
 import { reviewableRun } from "@t3tools/contracts/orchestrationV2";
-import type { WorkflowReviewResult } from "@t3tools/contracts/verifiedWorkflow";
+import type {
+  ResolvedWorkflowSubagent,
+  WorkflowReviewResult,
+} from "@t3tools/contracts/verifiedWorkflow";
 import {
   AgentMcpConnections,
   type ResolvedAgentDefinition,
@@ -8,6 +11,12 @@ import { collectReviewerResult, reviewerPrompt } from "../workflows/Reviewer.ts"
 import { AgentDefinitionService } from "../agents/AgentDefinitionService.ts";
 import { WorkflowConfigService } from "../workflows/WorkflowConfigService.ts";
 import { implementerPromptPrefix, workflowRequest } from "../workflows/WorkflowPrompts.ts";
+import {
+  findWorkflowSubagent,
+  workflowImplementerIsActive,
+  workflowSubagentPrompt,
+  workflowSubagentThreadId,
+} from "../workflows/WorkflowSubagents.ts";
 import {
   verificationStateOfWorkflow,
   workflowCandidateMessageOfRun,
@@ -10276,11 +10285,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (review) => review.reviewerThreadId === command.threadId,
     )?.reviewerId;
     const reviewer = parentWorkflow?.profile?.reviewers.find((agent) => agent.id === reviewerId);
+    // Every turn of a named subagent keeps its own setup, whoever sent the message.
+    const workflowSubagentId =
+      parentThreadId !== null && projection.thread.lineage.relationshipToParent === "subagent"
+        ? projection.thread.workflowSubagentId
+        : undefined;
+    const namedSubagent =
+      workflowSubagentId === undefined
+        ? undefined
+        : findWorkflowSubagent(parentWorkflow, workflowSubagentId)?.agent;
+    if (workflowSubagentId !== undefined && namedSubagent === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `The workflow that configured this thread's agent ${workflowSubagentId} is no longer available.`,
+      });
+    }
+    const childAgent = reviewer ?? namedSubagent;
     const workflowSkillAllowlist =
       projection.thread.agent?.definition.skills ??
-      reviewer?.skills ??
+      childAgent?.skills ??
       command.workflowSkillAllowlist;
-    const workflowAgent = reviewer ?? workflow?.profile?.implementer;
+    const workflowAgent = childAgent ?? workflow?.profile?.implementer;
     const agentMcpConnections =
       projection.thread.agent?.definition.mcpConnections ??
       workflowAgent?.mcpConnections ??
@@ -13126,6 +13152,143 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  /** The workflow assignment a named task may use, or the reason it may not. */
+  const resolveNamedSubagent = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
+    parentThread: OrchestrationV2AppThread,
+    parentRun: OrchestrationV2Run,
+  ) {
+    const reject = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const named = findWorkflowSubagent(parentThread.workflow, command.workflowSubagentId ?? "");
+    // The lock on a reused thread is keyed by this ID, so a name is not accepted here.
+    if (named === undefined || named.agent.id !== command.workflowSubagentId) {
+      return yield* reject(
+        `Agent ${command.workflowSubagentId} is not a named subagent of this thread's workflow.`,
+      );
+    }
+    if (!workflowImplementerIsActive(parentThread.workflow) || !isActiveRun(parentRun)) {
+      return yield* reject("Only a workflow's active implementer can use its named subagents.");
+    }
+    if (command.workspaceStrategy !== undefined) {
+      return yield* reject("A named subagent works in the implementer's checkout.");
+    }
+    return named;
+  });
+
+  /** Gives a reusable subagent its next task in the thread that holds its earlier ones. */
+  const followUpNamedSubagent = Effect.fn("orchestrationV2.followUpNamedSubagent")(function* (
+    input: {
+      readonly command: Extract<
+        OrchestrationV2Command,
+        { readonly type: "delegated_task.request" }
+      >;
+      readonly named: ResolvedWorkflowSubagent;
+      readonly childThreadId: ThreadId;
+      readonly previousTasks: ReadonlyArray<OrchestrationV2Subagent>;
+      readonly parentThread: OrchestrationV2AppThread;
+    },
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const { command, named, childThreadId, previousTasks, parentThread } = input;
+    const { name } = named.agent;
+    const reject = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    // Never replaced silently: the new thread would lack the history that reuse promises.
+    const unavailable = (reason: string) =>
+      reject(`The thread that ${name} reuses in this workflow (${childThreadId}) ${reason}.`);
+    const child = yield* findThread(childThreadId);
+    if (child === null || child.deletedAt !== null) {
+      return yield* unavailable("was deleted, so this workflow can no longer use that agent");
+    }
+    if (child.archivedAt !== null) {
+      return yield* unavailable("is archived. Ask the user to unarchive it");
+    }
+    if (child.handoff?.state === "departing" || child.handoff?.state === "departed") {
+      return yield* unavailable(`moved to ${child.handoff.label}`);
+    }
+    if (child.worktreePath !== parentThread.worktreePath) {
+      return yield* unavailable("works in a different checkout from this thread");
+    }
+    const openTask = previousTasks.find((task) => isOrchestrationV2WorkActive(task.status));
+    const { runs: openRuns } = yield* projectionStore
+      .getThreadRecords(childThreadId, ["runs"], {
+        runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+      })
+      .pipe(mapDispatchError(command));
+    if (openTask !== undefined || openRuns.length > 0) {
+      return yield* unavailable(
+        `is still busy${openTask === undefined ? "" : ` with task ${openTask.id}`}. Give it the next task after that one ends`,
+      );
+    }
+
+    // The same limits as a new child: the parent may have changed modes since the last task.
+    if (child.runtimeMode !== command.runtimeMode) {
+      yield* dispatchThreadMutation(
+        {
+          type: "thread.runtime-mode.set",
+          commandId: command.commandId,
+          threadId: childThreadId,
+          runtimeMode: command.runtimeMode,
+        },
+        events,
+        effects,
+      );
+    }
+    if (child.interactionMode !== command.interactionMode) {
+      const now = yield* DateTime.now;
+      const { thread } = yield* getProjectionWithPendingEvents(childThreadId, events);
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: childThreadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...thread, interactionMode: command.interactionMode, updatedAt: now },
+      });
+    }
+
+    const message = {
+      type: "message.dispatch",
+      createdBy: command.createdBy,
+      creationSource: command.creationSource,
+      commandId: command.commandId,
+      threadId: childThreadId,
+      senderThreadId: command.parentThreadId,
+      messageId: idAllocator.derive.delegatedTaskMessage({ commandId: command.commandId }),
+      text: workflowSubagentPrompt(named, command.task),
+      attachments: [],
+      modelSelection: named.agent.modelSelection,
+      dispatchMode: { type: "start_immediately" },
+    } satisfies Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+    const cancelledEffects = yield* dispatchMessage(message, events, effects);
+    yield* recordSubagentFollowup(message, events, undefined, {
+      prompt: command.task,
+      title: command.title ?? name,
+      completionWake: command.completionWake,
+    }).pipe(mapDispatchError(command));
+    const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
+    if (
+      !(yield* Ref.get(events)).some(
+        (event) => event.type === "subagent.updated" && event.payload.id === taskId,
+      )
+    ) {
+      return yield* unavailable("has not finished recording its previous task. Try again");
+    }
+    return cancelledEffects;
+  });
+
   const dispatchDelegatedTaskRequest = Effect.fn("orchestrationV2.dispatch.delegatedTaskRequest")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
@@ -13174,12 +13337,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
-      const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
+      const named =
+        command.workflowSubagentId === undefined
+          ? undefined
+          : yield* resolveNamedSubagent(command, parentProjection.thread, parentRun);
+      if (named?.reuseThread === true) {
+        const childThreadId = workflowSubagentThreadId(command.parentThreadId, named.agent.id);
+        const { subagents: previousTasks } = yield* projectionStore
+          .getThreadRecords(command.parentThreadId, ["subagents"], {
+            subagentChildThreadIds: [childThreadId],
+          })
+          .pipe(mapDispatchError(command));
+        if (previousTasks.length > 0) {
+          return yield* followUpNamedSubagent(
+            {
+              command,
+              named,
+              childThreadId,
+              previousTasks,
+              parentThread: parentProjection.thread,
+            },
+            events,
+            effects,
+          );
+        }
+      }
+      const modelSelection = named?.agent.modelSelection ?? command.modelSelection;
+      const requestedTitle = command.title ?? named?.agent.name;
+
+      const targetAdapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
             new OrchestratorProviderAdapterError({
               commandId: command.commandId,
-              providerInstanceId: command.modelSelection.instanceId,
+              providerInstanceId: modelSelection.instanceId,
               cause,
             }),
         ),
@@ -13189,9 +13380,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const taskNodeId = idAllocator.derive.delegatedTaskNode({
         commandId: command.commandId,
       });
-      const childThreadId = idAllocator.derive.delegatedTaskThread({
-        commandId: command.commandId,
-      });
+      const childThreadId =
+        named?.reuseThread === true
+          ? workflowSubagentThreadId(command.parentThreadId, named.agent.id)
+          : idAllocator.derive.delegatedTaskThread({ commandId: command.commandId });
       const childMessageId = idAllocator.derive.delegatedTaskMessage({
         commandId: command.commandId,
       });
@@ -13201,7 +13393,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const taskTitle = subagentThreadTitle({
         parentTitle: parentProjection.thread.title,
         prompt: command.task,
-        ...(command.title === undefined ? {} : { title: command.title }),
+        ...(requestedTitle === undefined ? {} : { title: requestedTitle }),
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
       const childThread: OrchestrationV2AppThread = {
@@ -13210,15 +13402,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           childThreadId,
           parentNodeId: taskNodeId,
           activeProviderThreadId: null,
-          providerInstanceId: command.modelSelection.instanceId,
-          modelSelection: command.modelSelection,
-          title: taskTitle,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          // A reused thread outlives its first task, so it is named after its agent.
+          title: named?.reuseThread === true ? named.agent.name : taskTitle,
           now,
           createdBy: command.createdBy,
           creationSource: command.creationSource,
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
+        ...(named === undefined ? {} : { workflowSubagentId: named.agent.id }),
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
       };
       const task: OrchestrationV2Subagent = {
@@ -13229,14 +13423,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         origin: "app_owned",
         createdBy: command.createdBy,
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         providerThreadId: null,
         childThreadId,
         nativeTaskRef: null,
         prompt: command.task,
-        title: command.title ?? null,
-        model: command.modelSelection.model,
-        modelSelection: command.modelSelection,
+        title: requestedTitle ?? null,
+        model: modelSelection.model,
+        modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
         status: "running",
         result: null,
@@ -13273,7 +13467,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentItemId: null,
         ordinal: yield* nextTurnItemOrdinal(parentProjection),
         status: "running",
-        title: command.title ?? taskTitle,
+        title: requestedTitle ?? taskTitle,
         startedAt: now,
         completedAt: null,
         updatedAt: now,
@@ -13281,7 +13475,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         subagentId: taskNodeId,
         origin: "app_owned",
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         childThreadId,
         prompt: command.task,
         result: null,
@@ -13292,7 +13486,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "thread.created",
         threadId: childThreadId,
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: childThread,
       });
@@ -13302,7 +13496,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: parentRun.id,
         nodeId: taskNodeId,
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: taskNode,
       });
@@ -13312,7 +13506,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: parentRun.id,
         nodeId: taskNodeId,
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: task,
       });
@@ -13322,7 +13516,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: parentRun.id,
         nodeId: taskNodeId,
         driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: taskTurnItem,
       });
@@ -13335,9 +13529,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: childThreadId,
         senderThreadId: command.parentThreadId,
         messageId: childMessageId,
-        text: command.task,
+        text: named === undefined ? command.task : workflowSubagentPrompt(named, command.task),
         attachments: [],
-        modelSelection: command.modelSelection,
+        modelSelection,
         dispatchMode:
           command.workspaceStrategy === undefined
             ? { type: "start_immediately" }
@@ -13372,7 +13566,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         basePoint: null,
         sourceProviderInstanceId: parentRun.providerInstanceId,
-        targetProviderInstanceId: command.modelSelection.instanceId,
+        targetProviderInstanceId: modelSelection.instanceId,
         targetRunId: childRun.id,
         status: "consumed",
         resolution: null,
@@ -13386,7 +13580,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "context-transfer.created",
         threadId: childThreadId,
         runId: childRun.id,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: spawnTransfer,
       });
@@ -13672,6 +13866,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     answeredRunId?: RunId,
+    named?: {
+      readonly prompt: string;
+      readonly title: string;
+      readonly completionWake: OrchestrationV2Subagent["completionWake"];
+    },
   ) {
     if (!mayStartSubagentFollowup(command)) return;
     const pending = yield* Ref.get(events);
@@ -13813,9 +14012,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerThreadId: run.providerThreadId,
       model: run.modelSelection.model,
       modelSelection: run.modelSelection,
-      prompt: command.text,
-      title: child.title,
-      completionWake: startedByPeer ? undefined : "always",
+      prompt: named?.prompt ?? command.text,
+      title: named?.title ?? child.title,
+      completionWake: startedByPeer ? undefined : (named?.completionWake ?? "always"),
       completionDelivery: { state: "pending", observedByRunId: null },
       status: run.status === "queued" ? (run.queueHeld === true ? "idle" : "pending") : "running",
       progress: undefined,
@@ -13853,7 +14052,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       parentItemId: null,
       ordinal: yield* nextTurnItemOrdinal(parent),
       status: task.status,
-      title: child.title,
+      title: named?.title ?? child.title,
       startedAt: now,
       completedAt: null,
       updatedAt: now,
@@ -13863,7 +14062,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       driver: task.driver,
       providerInstanceId: task.providerInstanceId,
       childThreadId: child.id,
-      prompt: command.text,
+      prompt: named?.prompt ?? command.text,
       result: null,
     };
     const emitEvent = emit(events, command);
@@ -21619,7 +21818,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchRequestedReview(command, events, effects);
         break;
       case "delegated_task.request":
-        yield* dispatchDelegatedTaskRequest(command, events, effects);
+        cancelUnsettledEffects = yield* dispatchDelegatedTaskRequest(command, events, effects);
         break;
       case "delegated_task.remote.request":
         yield* dispatchRemoteDelegatedTaskRequest(command, events);
@@ -22294,6 +22493,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type === "queue_after_active")
     ) {
       yield* ensureLaunchWorktree(command);
+    }
+    if (command.type === "delegated_task.request" && command.workflowSubagentId !== undefined) {
+      // A follow-up writes the reused child too; as for messages, the parent's lock comes first.
+      return yield* threadDispatch.withLock(
+        command.parentThreadId,
+        threadDispatch.withLock(
+          workflowSubagentThreadId(command.parentThreadId, command.workflowSubagentId),
+          dispatchWithReceiptEffect(command),
+        ),
+      );
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),

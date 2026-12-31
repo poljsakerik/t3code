@@ -1,6 +1,8 @@
 import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import type { ResolvedWorkflowProfile } from "@t3tools/contracts/verifiedWorkflow";
 
+import { workflowImplementerInstructions } from "./WorkflowSubagents.ts";
+
 const STAGE_INSTRUCTIONS = {
   start:
     "Implement the request below completely. Do not stop at a proposed plan. If a material choice blocks you, ask with your question tool instead of ending the turn. T3 Code will run the configured deterministic checks and independent reviewers after this turn.\n\nUser request:\n",
@@ -12,7 +14,7 @@ export function implementerPromptPrefix(
   profile: ResolvedWorkflowProfile,
   stage: keyof typeof STAGE_INSTRUCTIONS,
 ): string {
-  return `${profile.implementer.instructions}\n\n${STAGE_INSTRUCTIONS[stage]}`;
+  return `${workflowImplementerInstructions(profile)}\n\n${STAGE_INSTRUCTIONS[stage]}`;
 }
 
 /** What the user asked for, without the implementer prompt stored ahead of their words. */

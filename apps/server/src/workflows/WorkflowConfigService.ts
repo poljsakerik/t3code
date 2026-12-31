@@ -276,7 +276,7 @@ const make = Effect.gen(function* () {
 
     const resolveAgent = Effect.fn("resolveAgent")(function* (
       agentId: string,
-      stage: "implementer" | "reviewer",
+      stage: "implementer" | "reviewer" | "subagent",
     ) {
       const projectMatches = projectAgents.filter(
         ({ definition }) => definition.id === agentId || definition.name === agentId,
@@ -317,10 +317,10 @@ const make = Effect.gen(function* () {
           ),
         );
         const { skills } = agent;
-        if (stage !== "reviewer" && skills.length > 0) {
+        if (stage === "implementer" && skills.length > 0) {
           return yield* new WorkflowConfigError({
             profileId: input.profileId,
-            detail: `agent ${agentId} cannot assign skills because only reviewers support skill allowlists`,
+            detail: `agent ${agentId} cannot assign skills because only reviewers and named subagents support skill allowlists`,
           });
         }
         return agent satisfies ResolvedWorkflowAgent;
@@ -348,6 +348,30 @@ const make = Effect.gen(function* () {
         detail: "reviewer ids must be unique",
       });
     }
+    const subagents = yield* Effect.forEach(
+      implementer.subagents ?? [],
+      Effect.fnUntraced(function* ({ agent: reference, reuseThread }) {
+        return { agent: yield* resolveAgent(reference, "subagent"), reuseThread };
+      }),
+    );
+    // Delegation selects by name, so names must be unique as well as ids.
+    const subagentKeys = subagents.map(({ agent }) => [agent.id, agent.name]);
+    if (
+      subagentKeys.some(([id, name], index) =>
+        subagentKeys.slice(index + 1).some((other) => other[0] === id || other[1] === name),
+      )
+    ) {
+      return yield* new WorkflowConfigError({
+        profileId: input.profileId,
+        detail: `implementer ${implementer.name} lists the same subagent more than once`,
+      });
+    }
+    if (subagents.some(({ agent }) => agent.id === implementer.id)) {
+      return yield* new WorkflowConfigError({
+        profileId: input.profileId,
+        detail: `implementer ${implementer.name} cannot list itself as a subagent`,
+      });
+    }
     const duplicateCheck = profile.checks.find(
       (check, index) =>
         profile.checks.findIndex((candidate) => candidate.id === check.id) !== index,
@@ -362,6 +386,7 @@ const make = Effect.gen(function* () {
     const resolvedProfile = yield* decodeResolvedWorkflowProfile({
       ...profile,
       implementer,
+      ...(subagents.length === 0 ? {} : { subagents }),
       reviewers,
     }).pipe(
       Effect.mapError(

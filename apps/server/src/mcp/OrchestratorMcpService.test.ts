@@ -3493,6 +3493,147 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
+  it.effect("delegates to a named subagent only as the workflow's implementer", () => {
+    const codex = ProviderDriverKind.make("codex");
+    const definition = (name: string, model: string, effort: string) => ({
+      id: `.t3/agents/${name}`,
+      name,
+      instructions: `Act as ${name}.`,
+      skills: [],
+      modelSelection: {
+        instanceId: codexInstanceId,
+        model,
+        options: [{ id: "reasoningEffort", value: effort }],
+      },
+    });
+    const developer = definition("developer", "gpt-5.4", "high");
+    const assets = definition("assets", "gpt-5.5", "low");
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("parent:create"),
+        threadId: parentThreadId,
+        projectId,
+        title: "MCP parent",
+        modelSelection: developer.modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("parent:start"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("parent:message"),
+        text: "Delegate a task.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const request = {
+        agent: "assets",
+        task: "Draw a sword.",
+        mode: "async" as const,
+        clientRequestId: "named",
+      };
+      const outside = yield* Effect.flip(service.delegateTask(scope, request));
+      assert.include(outside.message, "no named subagents");
+
+      const setStatus = Effect.fn("setStatus")(function* (status: "implementing" | "checking") {
+        const now = yield* DateTime.now;
+        const { thread } = yield* orchestrator.getThreadProjection(parentThreadId);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`workflow:${status}`),
+              type: "thread.workflow-updated",
+              threadId: parentThreadId,
+              occurredAt: now,
+              payload: {
+                ...thread,
+                workflow: {
+                  profileId: "mod",
+                  workspaceRoot: process.cwd(),
+                  profile: {
+                    version: 1,
+                    id: "mod",
+                    name: "Mod",
+                    implementer: developer,
+                    subagents: [{ agent: assets, reuseThread: true }],
+                    reviewers: [developer],
+                    checks: [{ id: "check", name: "Check", run: "true", timeoutMs: 1000 }],
+                    limits: { maxRevisionCycles: 3, identicalFailureLimit: 2 },
+                  },
+                  status,
+                  revision: 1,
+                  revisionCycles: 0,
+                  consecutiveFailureCount: 0,
+                  lastFailureFingerprint: null,
+                  candidateRunId: null,
+                  workspaceDigest: null,
+                  checks: [],
+                  reviews: [],
+                  terminalReason: null,
+                  updatedAt: DateTime.formatIso(now),
+                },
+              },
+            },
+          ],
+        });
+      });
+      yield* setStatus("implementing");
+      for (const invalid of [
+        { ...request, target: { providerInstanceId: codexInstanceId, model: "gpt-5.4" } },
+        { ...request, isolation: "worktree" as const },
+      ]) {
+        const refused = yield* Effect.flip(service.delegateTask(scope, invalid));
+        assert.include(refused.message, "Omit target and isolation");
+      }
+      const unassigned = yield* Effect.flip(
+        service.delegateTask(scope, { ...request, agent: "sounds" }),
+      );
+      assert.include(unassigned.message, "Use one of: assets");
+
+      const accepted = yield* service.delegateTask(scope, request);
+      const child = yield* orchestrator.getThreadProjection(accepted.childThreadId!);
+      assert.equal(child.thread.workflowSubagentId, assets.id);
+      assert.deepEqual(child.runs[0]!.modelSelection, assets.modelSelection);
+
+      yield* setStatus("checking");
+      const late = yield* Effect.flip(
+        service.delegateTask(scope, { ...request, clientRequestId: "late" }),
+      );
+      assert.include(late.message, "implementer is working");
+      // A retry of an accepted call still returns its task.
+      const retried = yield* service.delegateTask(scope, request);
+      assert.equal(retried.taskId, accepted.taskId);
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      assert.lengthOf(parent.subagents, 1);
+    }).pipe(
+      Effect.provide(
+        layerIsolatedMcpEnvironment({
+          name: "mcp-named-subagent",
+          adapters: [
+            { ...makeStubAdapter(codexInstanceId, codex), workflowSkillIsolation: "native" },
+          ],
+          settings: {
+            providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
+          },
+          providers: [
+            providerSnapshot({ instanceId: codexInstanceId, driver: codex, model: "gpt-5.5" }),
+          ],
+        }),
+      ),
+    );
+  });
+
   it.effect("replays an accepted delegation after its model leaves the catalog", () => {
     const driver = ProviderDriverKind.make("codex");
     const snapshot = (model: string) =>

@@ -208,6 +208,10 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { openQuestionsText } from "../peer/remoteQuestion.ts";
+import {
+  findWorkflowSubagent,
+  workflowImplementerIsActive,
+} from "../workflows/WorkflowSubagents.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -2535,6 +2539,30 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const resolveNamedSubagent = Effect.fnUntraced(function* (
+    workflow: OrchestrationV2ThreadProjection["thread"]["workflow"],
+    input: { readonly agent?: string | undefined },
+    isRetry: boolean,
+  ) {
+    const named = findWorkflowSubagent(workflow, input.agent ?? "");
+    if (named === undefined) {
+      const names = (workflow?.profile?.subagents ?? []).map(({ agent }) => agent.name);
+      return yield* failure(
+        "invalid_request",
+        names.length === 0
+          ? "This thread has no named subagents. Omit agent to delegate an ordinary task."
+          : `Agent ${input.agent} is not assigned to this workflow. Use one of: ${names.join(", ")}.`,
+      );
+    }
+    if (!isRetry && !workflowImplementerIsActive(workflow)) {
+      return yield* failure(
+        "invalid_request",
+        "Named subagents are available only while this workflow's implementer is working.",
+      );
+    }
+    return named;
+  });
+
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
 
@@ -3767,6 +3795,15 @@ const make = Effect.gen(function* () {
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
+      if (
+        input.agent !== undefined &&
+        (input.target !== undefined || input.isolation === "worktree")
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "A named agent runs with its own provider and model in this thread's checkout. Omit target and isolation.",
+        );
+      }
       const environmentId =
         input.target === undefined
           ? undefined
@@ -3815,15 +3852,27 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
+      const named =
+        input.agent === undefined
+          ? undefined
+          : yield* resolveNamedSubagent(parent.thread.workflow, input, isRetryOfAcceptedDelegation);
+      const resolvedTarget = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target:
+          named === undefined
+            ? input.target
+            : { providerInstanceId: named.agent.modelSelection.instanceId },
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
         skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
       });
+      // The agent's own selection, without the caller's options or this instance's saved ones.
+      const target =
+        named === undefined
+          ? resolvedTarget
+          : { ...resolvedTarget, modelSelection: named.agent.modelSelection };
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3938,6 +3987,7 @@ const make = Effect.gen(function* () {
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(named === undefined ? {} : { workflowSubagentId: named.agent.id }),
               // Async delegations wake the parent on every child terminal; wait
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.

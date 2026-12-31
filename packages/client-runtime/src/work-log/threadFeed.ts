@@ -622,7 +622,7 @@ function itemStatus(item: OrchestrationV2TurnItem): ThreadFeedActivity["status"]
   }
   if (item.type === "workflow_verification") {
     if (item.phase === "changes_requested" || item.phase === "needs_human") return "failure";
-    return item.phase === "approved" ? "success" : "neutral";
+    return item.phase === "approved" && !item.revisedAfterReview ? "success" : "neutral";
   }
   if (!itemIsToolLike(item)) return null;
   if (item.status === "failed") return "failure";
@@ -773,6 +773,9 @@ function itemSummary(
     const revision = item.revision;
     switch (item.phase) {
       case "approved":
+        if (item.revisedAfterReview) {
+          return resolve(msg`Revision ${{ revision }}: revised, not re-reviewed`);
+        }
         return item.reviewOnly
           ? resolve(msg`Approved review round ${{ revision }}`)
           : resolve(msg`Verified revision ${{ revision }}`);
@@ -953,9 +956,11 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
       const reviewers = item.reviewerLabels.length;
       const counts = item.reviewOnly
         ? resolve(msg`${{ approved }}/${{ reviewers }} approvals`)
-        : resolve(
-            msg`${{ passed }}/${{ checks }} checks · ${{ approved }}/${{ reviewers }} approvals`,
-          );
+        : item.revisedAfterReview
+          ? resolve(msg`${{ passed }}/${{ checks }} checks`)
+          : resolve(
+              msg`${{ passed }}/${{ checks }} checks · ${{ approved }}/${{ reviewers }} approvals`,
+            );
       return item.terminalReason ? `${counts} · ${item.terminalReason}` : counts;
     }
   }

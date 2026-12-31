@@ -58,7 +58,24 @@ describe("verified workflow projection", () => {
       phase: "changes_requested",
       terminal: true,
       itemStatus: "completed",
+      revisedAfterReview: false,
     });
+  });
+
+  it("marks only the rounds after a single review as not re-reviewed", () => {
+    const revised = { ...workflow, revisedAfterReview: true };
+    // Still "approved", which is what publishes the held candidate response.
+    expect(verificationStateOfWorkflow({ ...revised, status: "done" })).toMatchObject({
+      phase: "approved",
+      revisedAfterReview: true,
+    });
+    expect(
+      verificationStateOfWorkflow({
+        ...revised,
+        status: "revising",
+        reviews: [review("completed", "approve", null)],
+      }),
+    ).toMatchObject({ phase: "changes_requested", revisedAfterReview: false });
   });
 
   it("projects live, approved, and human-required phases without inventing cards before checks", () => {

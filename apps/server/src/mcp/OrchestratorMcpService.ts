@@ -1694,6 +1694,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       return jsonText({
         revision: item.revision,
         phase: item.phase,
+        revisedAfterReview: item.revisedAfterReview,
         checks: item.checks,
         reviews: item.reviews,
         terminalReason: item.terminalReason,

@@ -2216,6 +2216,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             limits: { maxRevisionCycles: 3, identicalFailureLimit: 2 },
           },
           status,
+          ...(status === "needs_human" ? { revisedAfterReview: true } : {}),
           revision: 0,
           revisionCycles: 0,
           consecutiveFailureCount: 0,
@@ -2257,6 +2258,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           workflow.profile!.implementer.mcpConnections,
         );
         assert.isUndefined(projection.runs[0]?.workflowSkillAllowlist);
+        if (status === "needs_human") {
+          assert.equal(projection.thread.workflow?.status, "revising");
+          assert.isTrue(projection.thread.workflow?.revisedAfterReview);
+          assert.include(projection.messages[0]!.text, "no reviewer will look at the result");
+        }
       }),
     );
   });
@@ -2636,6 +2642,66 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             stored.event.type === "run.created",
         ),
       );
+
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("workflow-subagents-candidate"),
+            type: "turn-item.updated",
+            threadId: parentId,
+            runId,
+            nodeId: rootId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("workflow-subagents-candidate"),
+              threadId: parentId,
+              runId,
+              nodeId: rootId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "workflow_candidate_message",
+              messageId: MessageId.make("workflow-subagents-candidate"),
+              text: "Fixed both findings.",
+              streaming: false,
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "workflow.update",
+        commandId: CommandId.make("workflow-subagents-revised"),
+        threadId: parentId,
+        expectedStatus: "reviewing",
+        workflow: {
+          ...workflow,
+          status: "done",
+          revision: 2,
+          revisedAfterReview: true,
+          reviews: [],
+        },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      const finished = yield* orchestrator.getThreadProjection(parentId);
+      const verification = finished.turnItems.find(
+        (item) => item.type === "workflow_verification" && item.revision === 2,
+      );
+      assert.isTrue(
+        verification?.type === "workflow_verification" && verification.revisedAfterReview,
+      );
+      assert.equal(
+        finished.turnItems.find((item) => item.type === "assistant_message")?.text,
+        "Fixed both findings.",
+      );
+      assert.isTrue((yield* orchestrator.getThreadShell(parentId))?.workflow?.revisedAfterReview);
     }),
   );
 

@@ -20,27 +20,33 @@ export function WorkflowVerificationCard({
   const gt = useGT();
   const ctx = use(TimelineRowCtx);
   const phasePresentation =
-    item.phase === "approved"
+    item.phase === "approved" && item.revisedAfterReview
       ? {
-          label: item.reviewOnly ? gt`Approved` : gt`Verified`,
-          className: "text-success-foreground",
-          dot: "bg-success",
+          label: gt`Revised, not re-reviewed`,
+          className: "text-info-foreground",
+          dot: "bg-info",
         }
-      : item.phase === "changes_requested"
+      : item.phase === "approved"
         ? {
-            label: gt`Changes requested`,
-            className: "text-destructive-foreground",
-            dot: "bg-destructive",
+            label: item.reviewOnly ? gt`Approved` : gt`Verified`,
+            className: "text-success-foreground",
+            dot: "bg-success",
           }
-        : item.phase === "needs_human"
+        : item.phase === "changes_requested"
           ? {
-              label: item.reviewOnly ? gt`Review failed` : gt`Needs human`,
+              label: gt`Changes requested`,
               className: "text-destructive-foreground",
               dot: "bg-destructive",
             }
-          : item.phase === "reviewing"
-            ? { label: gt`Reviewing`, className: "text-info-foreground", dot: "bg-info" }
-            : { label: gt`Running checks`, className: "text-info-foreground", dot: "bg-info" };
+          : item.phase === "needs_human"
+            ? {
+                label: item.reviewOnly ? gt`Review failed` : gt`Needs human`,
+                className: "text-destructive-foreground",
+                dot: "bg-destructive",
+              }
+            : item.phase === "reviewing"
+              ? { label: gt`Reviewing`, className: "text-info-foreground", dot: "bg-info" }
+              : { label: gt`Running checks`, className: "text-info-foreground", dot: "bg-info" };
   const checkById = new Map(item.checks.map((check) => [check.checkId, check] as const));
   const reviewerNameById = new Map(
     item.reviewerLabels.map((reviewer) => [reviewer.id, reviewer.name] as const),
@@ -104,7 +110,9 @@ export function WorkflowVerificationCard({
         <span className="shrink-0 font-mono text-3xs text-muted-foreground">
           {item.reviewOnly
             ? gt`${{ approved: approvedReviews }}/${{ reviewers: item.reviewerLabels.length }} approvals`
-            : gt`${{ passed: passedChecks }}/${{ checks: item.configuredChecks.length }} checks · ${{ approved: approvedReviews }}/${{ reviewers: item.reviewerLabels.length }} approvals`}
+            : item.revisedAfterReview
+              ? gt`${{ passed: passedChecks }}/${{ checks: item.configuredChecks.length }} checks`
+              : gt`${{ passed: passedChecks }}/${{ checks: item.configuredChecks.length }} checks · ${{ approved: approvedReviews }}/${{ reviewers: item.reviewerLabels.length }} approvals`}
         </span>
       </div>
 

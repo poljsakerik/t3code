@@ -279,7 +279,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
           ),
           writeYaml(
             path.join(globalRoot, "profiles", "default.yaml"),
-            "version: 1\nid: default\nname: Default\nimplementer: implementer\nreviewers: [reviewer]\nchecks:\n  - id: test\n    name: Tests\n    run: vp test run focused.test.ts\nlimits:\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
+            "version: 1\nid: default\nname: Default\nimplementer: implementer\nreviewers: [reviewer]\nchecks:\n  - id: test\n    name: Tests\n    run: vp test run focused.test.ts\nlimits:\n  reviewOnce: true\n  maxRevisionCycles: 3\n  identicalFailureLimit: 2\n",
           ),
         ],
         { concurrency: "unbounded", discard: true },
@@ -305,6 +305,7 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
       });
       assert.equal(resolved.profile.checks[0]?.timeoutMs, 600_000);
       assert.equal(resolved.profile.limits.maxRevisionCycles, 3);
+      assert.isTrue(resolved.profile.limits.reviewOnce);
     }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );
 

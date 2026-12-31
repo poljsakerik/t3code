@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { collectReviewerResult } from "./Reviewer.ts";
+import { REVIEW_ACCOUNT } from "./WorkflowPrompts.ts";
 import { workflowAwaitsDelegates, workflowImplementerInstructions } from "./WorkflowSubagents.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
@@ -52,10 +53,32 @@ function reviewThreadId(threadId: ThreadId, revision: number, reviewerId: string
   );
 }
 
-function revisionFeedback(input: {
-  readonly checks: ReadonlyArray<WorkflowCheckResult>;
-  readonly reviews: ReadonlyArray<WorkflowReviewResult>;
-}): string {
+function reviewerName(workflow: ThreadWorkflowState, reviewerId: string): string {
+  return workflow.profile?.reviewers.find(({ id }) => id === reviewerId)?.name ?? reviewerId;
+}
+
+/** Everything reviewers want changed. A verdict without findings still has a reason. */
+function reviewItems(workflow: ThreadWorkflowState): ReadonlyArray<string> {
+  return workflow.reviews.flatMap(({ reviewerId, review }) => {
+    if (review === null) return [];
+    const reviewer = reviewerName(workflow, reviewerId);
+    if (review.findings.length === 0) {
+      return review.verdict === "approve"
+        ? []
+        : [`[${reviewer}] (blocking) Changes requested: ${review.summary}`];
+    }
+    return review.findings.map(
+      (finding) =>
+        `[${reviewer}/${finding.id}] (${finding.severity}) ${finding.title}: ${finding.description}${finding.file ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})` : ""}${finding.evidence ? `\nEvidence: ${finding.evidence}` : ""}`,
+    );
+  });
+}
+
+function revisionFeedback(input: ThreadWorkflowState): string {
+  const items = input.revisedAfterReview ? reviewItems(input) : [];
+  if (items.length > 0) {
+    return `Independent reviewers inspected your work once. This is the only revision for their feedback: afterwards only the deterministic checks run, and no reviewer looks again. Work through every finding below, advisory ones included. Fix it, or leave it if you have a good reason. Rerun relevant local checks. ${REVIEW_ACCOUNT}\n\n${items.join("\n\n")}`;
+  }
   const failedChecks = input.checks
     .filter((check) => !check.passed)
     .map(
@@ -75,7 +98,7 @@ function revisionFeedback(input: {
           `[${result.reviewerId}/${finding.id}] ${finding.title}: ${finding.description}${finding.file ? ` (${finding.file}${finding.line ? `:${finding.line}` : ""})` : ""}`,
       );
   });
-  return `The verified workflow gates rejected this revision. Address every item, rerun relevant local checks, and report the fixes clearly.\n\n${[
+  return `The verified workflow gates rejected this revision. Address every item, rerun relevant local checks, and report the fixes clearly.${input.revisedAfterReview ? ` ${REVIEW_ACCOUNT}` : ""}\n\n${[
     ...failedChecks,
     ...findings,
   ].join("\n\n")}`;
@@ -103,7 +126,9 @@ export function evaluateWorkflowFailure(input: {
     limits === undefined
       ? "The workflow profile is unavailable."
       : cycles > limits.maxRevisionCycles
-        ? `Revision budget of ${limits.maxRevisionCycles} was exhausted.`
+        ? limits.reviewOnce
+          ? `The limit of ${limits.maxRevisionCycles} repairs for failed checks was exhausted.`
+          : `Revision budget of ${limits.maxRevisionCycles} was exhausted.`
         : consecutive >= limits.identicalFailureLimit
           ? `The same workflow failure repeated ${consecutive} times.`
           : null;
@@ -278,6 +303,28 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
     return results;
   });
 
+  const sendRevision = Effect.fn("WorkflowCoordinator.sendRevision")(function* (
+    projection: OrchestrationV2ThreadProjection,
+    workflow: ThreadWorkflowState,
+    profile: ResolvedWorkflowProfile,
+  ) {
+    const threadId = projection.thread.id;
+    const id = `workflow:${encodeURIComponent(threadId)}:${workflow.revision}:revision`;
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`command:${id}`),
+      threadId,
+      messageId: MessageId.make(`message:${id}`),
+      text: `${workflowImplementerInstructions(profile)}\n\n${revisionFeedback(workflow)}`,
+      attachments: [],
+      modelSelection: profile.implementer.modelSelection ?? projection.thread.modelSelection,
+      dispatchMode: { type: "start_immediately" },
+      messageKind: "workflow_instruction",
+      createdBy: "system",
+      creationSource: "server",
+    });
+  });
+
   const dispatchRevision = Effect.fn("WorkflowCoordinator.dispatchRevision")(function* (input: {
     readonly projection: OrchestrationV2ThreadProjection;
     readonly workflow: ThreadWorkflowState;
@@ -310,7 +357,6 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
       lastFailureFingerprint: failure.fingerprint,
       checks: [...input.checks],
       reviews: [...input.reviews],
-      terminalReason: null,
       updatedAt: DateTime.formatIso(now),
     };
     yield* updateWorkflow({
@@ -319,23 +365,68 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
       workflow: nextWorkflow,
       key: `revising:${failure.fingerprint}`,
     });
-    yield* threads.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(
-        `command:workflow:${encodeURIComponent(input.projection.thread.id)}:${nextWorkflow.revision}:revision`,
-      ),
-      threadId: input.projection.thread.id,
-      messageId: MessageId.make(
-        `message:workflow:${encodeURIComponent(input.projection.thread.id)}:${nextWorkflow.revision}:revision`,
-      ),
-      text: `${workflowImplementerInstructions(profile)}\n\n${revisionFeedback({ checks: input.checks, reviews: input.reviews })}`,
-      attachments: [],
-      modelSelection: profile.implementer.modelSelection ?? input.projection.thread.modelSelection,
-      dispatchMode: { type: "start_immediately" },
-      messageKind: "workflow_instruction",
-      createdBy: "system",
-      creationSource: "server",
+    yield* sendRevision(input.projection, nextWorkflow, profile);
+  });
+
+  const finish = Effect.fn("WorkflowCoordinator.finish")(function* (
+    threadId: ThreadId,
+    workflow: ThreadWorkflowState,
+  ) {
+    const now = yield* DateTime.now;
+    yield* updateWorkflow({
+      threadId,
+      currentStatus: workflow.status,
+      workflow: {
+        ...workflow,
+        status: "done",
+        consecutiveFailureCount: 0,
+        lastFailureFingerprint: null,
+        updatedAt: DateTime.formatIso(now),
+      },
+      key: "done",
     });
+  });
+
+  /** The single review of a `reviewOnce` profile. Verdicts do not matter here, findings do. */
+  const settleOnlyReview = Effect.fn("WorkflowCoordinator.settleOnlyReview")(function* (
+    projection: OrchestrationV2ThreadProjection,
+    workflow: ThreadWorkflowState,
+    profile: ResolvedWorkflowProfile,
+  ) {
+    const threadId = projection.thread.id;
+    const failed = workflow.reviews.filter((result) => result.review === null);
+    const incomplete =
+      failed.length === 0
+        ? null
+        : `No valid review from: ${failed.map((result) => reviewerName(workflow, result.reviewerId)).join(", ")}.`;
+    if (reviewItems(workflow).length === 0) {
+      if (incomplete === null) return yield* finish(threadId, workflow);
+      // There is nothing to revise, and calling this verified would hide the missing review.
+      return yield* markNeedsHuman({
+        threadId,
+        workflow,
+        reason: incomplete,
+        key: `${workflow.revision}:incomplete-review`,
+      });
+    }
+    const now = yield* DateTime.now;
+    const revising: ThreadWorkflowState = {
+      ...workflow,
+      status: "revising",
+      revision: workflow.revision + 1,
+      revisedAfterReview: true,
+      consecutiveFailureCount: 0,
+      lastFailureFingerprint: null,
+      terminalReason: incomplete,
+      updatedAt: DateTime.formatIso(now),
+    };
+    yield* updateWorkflow({
+      threadId,
+      currentStatus: workflow.status,
+      workflow: revising,
+      key: "revising:review",
+    });
+    yield* sendRevision(projection, revising, profile);
   });
 
   const launchReviews = Effect.fn("WorkflowCoordinator.launchReviews")(function* (input: {
@@ -446,6 +537,11 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
       });
       return;
     }
+    const { profile } = input.workflow;
+    if (profile?.limits.reviewOnce) {
+      yield* settleOnlyReview(input.projection, { ...input.workflow, reviews: results }, profile);
+      return;
+    }
     const approved = allWorkflowReviewsApprove(results);
     if (!approved) {
       yield* dispatchRevision({
@@ -456,21 +552,7 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
       });
       return;
     }
-    const now = yield* DateTime.now;
-    yield* updateWorkflow({
-      threadId: input.projection.thread.id,
-      currentStatus: "reviewing",
-      workflow: {
-        ...input.workflow,
-        status: "done",
-        reviews: results,
-        consecutiveFailureCount: 0,
-        lastFailureFingerprint: null,
-        terminalReason: null,
-        updatedAt: DateTime.formatIso(now),
-      },
-      key: "done",
-    });
+    yield* finish(input.projection.thread.id, { ...input.workflow, reviews: results });
   });
 
   const reconcile = Effect.fn("WorkflowCoordinator.reconcile")(function* (threadId: ThreadId) {
@@ -493,6 +575,16 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
     }
     const candidate = projection.runs.at(-1);
     if (candidate === undefined || !terminalRun(candidate.status)) return;
+    if (
+      workflow.status === "revising" &&
+      workflow.revisedAfterReview &&
+      candidate.id === workflow.candidateRunId
+    ) {
+      // The server stopped before sending the feedback. Without another review, checking the old
+      // candidate again would finish the workflow with every finding unread.
+      yield* sendRevision(projection, workflow, workflow.profile);
+      return;
+    }
     if (candidate.status !== "completed") {
       yield* markNeedsHuman({
         threadId,
@@ -529,6 +621,10 @@ export const start = Effect.fn("WorkflowCoordinator.start")(function* (
     const checks = yield* runChecks({ workflow: checking, profile: workflow.profile });
     if (checks.some((check) => !check.passed)) {
       yield* dispatchRevision({ projection, workflow: checking, checks, reviews: [] });
+      return;
+    }
+    if (checking.revisedAfterReview) {
+      yield* finish(threadId, { ...checking, checks });
       return;
     }
     yield* launchReviews({

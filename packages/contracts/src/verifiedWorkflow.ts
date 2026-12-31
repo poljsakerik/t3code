@@ -64,6 +64,11 @@ export const WorkflowCheckDefinition = Schema.Struct({
 export type WorkflowCheckDefinition = typeof WorkflowCheckDefinition.Type;
 
 export const WorkflowLimits = Schema.Struct({
+  /**
+   * Reviewers run once, and all their findings go back in one revision that nobody re-reviews.
+   * `maxRevisionCycles` then counts only repairs of failed checks.
+   */
+  reviewOnce: Schema.optional(Schema.Boolean),
   maxRevisionCycles: PositiveInt.pipe(Schema.withDecodingDefault(Effect.succeed(3))),
   identicalFailureLimit: PositiveInt.pipe(Schema.withDecodingDefault(Effect.succeed(2))),
 });
@@ -173,6 +178,11 @@ export const ThreadWorkflowState = Schema.Struct({
   checks: Schema.Array(WorkflowCheckResult),
   reviews: Schema.Array(WorkflowReviewResult),
   terminalReason: Schema.NullOr(Schema.String),
+  /**
+   * A `reviewOnce` profile has sent its findings back, so no later revision is reviewed. A field
+   * and not a status, because clients that predate it cannot decode an unknown status.
+   */
+  revisedAfterReview: Schema.optional(Schema.Boolean),
   updatedAt: IsoDateTime,
 });
 export type ThreadWorkflowState = typeof ThreadWorkflowState.Type;
@@ -183,6 +193,7 @@ export const ThreadWorkflowSummary = Schema.Struct({
   revision: NonNegativeInt,
   blockingFindingCount: NonNegativeInt,
   terminalReason: Schema.NullOr(Schema.String),
+  revisedAfterReview: ThreadWorkflowState.fields.revisedAfterReview,
   updatedAt: IsoDateTime,
 });
 export type ThreadWorkflowSummary = typeof ThreadWorkflowSummary.Type;
@@ -202,6 +213,7 @@ export function summarizeThreadWorkflow(
       0,
     ),
     terminalReason: workflow.terminalReason,
+    ...(workflow.revisedAfterReview ? { revisedAfterReview: true } : {}),
     updatedAt: workflow.updatedAt,
   };
 }

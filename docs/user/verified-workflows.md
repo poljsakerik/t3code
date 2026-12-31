@@ -6,7 +6,7 @@ On web and desktop, open the command palette (Cmd+K / Ctrl+K). In a project thre
 
 Describe the task and send it. The implementer starts right away and may ask clarifying questions. Reviewers judge the result against your messages; they do not receive attached files, so describe anything important in text.
 
-When the implementer finishes, T3 Code runs checks in order until one fails or all pass. Once the checks pass, all configured reviewers start in parallel. The implementer receives failed checks and blocking review findings. Every repair starts a fresh round of checks and reviews.
+When the implementer finishes, T3 Code runs checks in order until one fails or all pass. Once the checks pass, all configured reviewers start in parallel. The implementer receives failed checks and blocking review findings. Every repair starts a fresh round of checks and reviews. To stop after one round instead, see [Review once](#review-once).
 
 Each verification round appears as its own card in the conversation. The card updates while checks and reviewers run, then retains their verdicts, findings, commands, and failure output after the workflow moves on. Open a reviewer from the card to inspect its full thread. Reviewers belong to the workflow as subagents and appear in the Agents panel, rather than as separate top-level conversations.
 
@@ -128,6 +128,28 @@ Each task runs in a T3 thread that you can open from the Agents panel. The agent
 A reused thread takes one task at a time, and a request made while it is busy is refused. If you archive or delete that thread, the next request reports it instead of starting over without the history. Unarchive an archived thread to continue. After deleting it, start a new workflow to use that agent again.
 
 Only the implementer's `subagents` apply. The same field on a reviewer or a named subagent has no effect.
+
+### Review once
+
+By default T3 Code repeats reviews until every reviewer approves or the revision limit is reached, and only blocking findings go back to the implementer. To get one review and one revision instead, set `reviewOnce` in the profile's `limits`:
+
+```yaml
+limits:
+  reviewOnce: true
+  maxRevisionCycles: 3
+  identicalFailureLimit: 2
+```
+
+- Reviewers run once. If they report anything, even only advisory findings from reviewers who approve, the implementer gets all of it in one revision. It must fix each finding or say in its final response why it did not.
+- After that revision only the checks run. If they pass, the workflow ends as **Revised, not re-reviewed** and publishes the implementer's response. The sidebar shows **Not re-reviewed**. If the reviewers had no findings, it ends as **Verified**.
+- `maxRevisionCycles` counts only repairs for failed checks, before and after the review together. The review revision does not use it up. `identicalFailureLimit` still stops a check that keeps failing the same way.
+- If a reviewer fails or returns an invalid response, the implementer still gets the other reviewers' findings, and the final card names the reviewer whose review is missing. If there are no findings to send, the workflow moves to **Needs human**.
+
+Send a message to continue from **Needs human**. It gives the implementer one turn and then runs the checks. It does not reset the check repair limit. Reviewers run again only if their findings never reached the implementer, for example because a reviewer failed or the workspace changed during the review.
+
+After either ending, messages are ordinary turns without checks or reviews. Start a new workflow to review later changes.
+
+The setting is saved with the workflow, so changing the profile affects only new workflows.
 
 ### Example profile
 

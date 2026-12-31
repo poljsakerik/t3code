@@ -16,6 +16,8 @@ export interface WorkflowVerificationState {
   >["phase"];
   readonly itemStatus: OrchestrationV2TurnItem["status"];
   readonly terminal: boolean;
+  /** The checks of this revision are its only evidence; the review was of an earlier one. */
+  readonly revisedAfterReview: boolean;
 }
 
 export function verificationStateOfWorkflow(
@@ -46,6 +48,8 @@ export function verificationStateOfWorkflow(
     revision,
     phase,
     terminal,
+    // The round that produced the findings still carries its reviews.
+    revisedAfterReview: workflow.revisedAfterReview === true && workflow.reviews.length === 0,
     itemStatus: phase === "needs_human" ? "failed" : terminal ? "completed" : "running",
   };
 }

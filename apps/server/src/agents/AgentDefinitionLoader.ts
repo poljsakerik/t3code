@@ -4,6 +4,7 @@ import {
   AgentMcpConnection,
   AgentMcpConnections,
   AgentDefinitionError,
+  AgentSubagentReference,
   ResolvedAgentDefinition,
   type AgentDefinition,
 } from "@t3tools/contracts/agentDefinitions";
@@ -17,6 +18,7 @@ const AgentConfiguration = Schema.Struct({
   model: Schema.String.check(Schema.isPattern(/^(?:openai|anthropic)\/[^\s/]+$/)),
   description: Schema.optional(Schema.String),
   effort: Schema.optional(Schema.Literals(["low", "medium", "high"])),
+  subagents: Schema.optional(Schema.Array(AgentSubagentReference)),
 });
 const decodeConfiguration = Schema.decodeUnknownEffect(AgentConfiguration, {
   onExcessProperty: "error",
@@ -201,15 +203,18 @@ export const loadAgentDefinition = Effect.fn("loadAgentDefinition")(
           : new AgentDefinitionError({
               path: configPath,
               message:
-                "Agent configuration must declare an openai/<model> or anthropic/<model> string. Only model, description and effort (low, medium or high) are supported by the T3 harness; executable Eve model and capability settings are not supported.",
+                "Agent configuration must declare an openai/<model> or anthropic/<model> string. Only model, description, effort (low, medium or high) and subagents ([{ agent, reuseThread? }]) are supported by the T3 harness; executable Eve model and capability settings are not supported.",
               cause,
             }),
       ),
     );
     const [provider, model] = configuration.model.split("/");
+    const description = configuration.description?.trim();
     return yield* decodeDefinition({
       id: definition.id,
       name: definition.name,
+      ...(description ? { description } : {}),
+      ...(configuration.subagents === undefined ? {} : { subagents: configuration.subagents }),
       instructions: parts
         .filter((part) => part.trim().length > 0)
         .join("\n\n")

@@ -79,11 +79,11 @@ Set `effort` to `low`, `medium` or `high` for models that support it. T3 maps th
 
 Use `openai/<model>` for Codex or `anthropic/<model>` for Claude Code. Agents always use their configured provider and model, including follow-ups and revisions; the thread's model selection does not override them. Different workflow stages can use different providers. T3 uses the environment's default provider instances and existing harness authentication, including Claude subscriptions. It does not run Eve's model runtime.
 
-Configuration modules support `model` and optional `description` and `effort` fields. Eve API model objects and runtime capability settings are rejected. An Eve `defineAgent(...)` export works when Eve is installed in the project. T3 evaluates configuration when creating a workflow and snapshots the resolved definitions, so edits apply to new workflows. Existing saved workflows without agent model selections retain their previous behavior.
+Configuration modules support `model` and optional `description`, `effort` and [`subagents`](#named-subagents) fields. Eve API model objects and runtime capability settings are rejected. An Eve `defineAgent(...)` export works when Eve is installed in the project. T3 evaluates configuration when creating a workflow and snapshots the resolved definitions, so edits apply to new workflows. Existing saved workflows without agent model selections retain their previous behavior.
 
 Skills added through **Agents → Edit agent → Skills**, or placed in `skills/<name>/SKILL.md`, belong to that agent. Their instructions are included when a new workflow is created, and their supporting files remain available in the skill folder. All workflow roles can use these attached skills.
 
-Legacy Markdown entries directly under `skills/`, and skill folders without a `SKILL.md`, name native provider skills. These references are supported only for reviewers, where they form an exclusive allowlist. An omitted or empty list disables native provider skills for that reviewer. Implementers retain the provider's normal native skill configuration.
+Legacy Markdown entries directly under `skills/`, and skill folders without a `SKILL.md`, name native provider skills. These references are supported only for reviewers and [named subagents](#named-subagents), where they form an exclusive allowlist. An omitted or empty list disables native provider skills for that agent. Implementers retain the provider's normal native skill configuration.
 
 Agents can attach [MCP connections](agents.md#mcp-connections) through their `connections/` directory. Authored Eve tools, hooks, extensions, sandbox configuration, and other executable capability slots are rejected for workflow agents. The provider harness remains responsible for tools and permissions. Markdown `instructions/` directories are supported; executable instruction modules are not.
 
@@ -92,6 +92,44 @@ Workflow and manual reviewers run with full access and no approval prompts regar
 Reviewers use a fresh native provider thread with a portable summary of the implementation instead of inheriting a native thread that may already have loaded skills. Codex, Claude, and OpenCode currently expose the native controls needed to enforce this allowlist. Reviewer turns fail before starting on Cursor and Grok because those integrations do not expose an exclusive per-session skill control. T3 Code does not fall back to prompt instructions that leave the full skill catalog in context.
 
 Skill entries use the provider's canonical names. For example, a plugin that exposes one `impeccable` skill with a `critique` mode is assigned as `impeccable:impeccable`, even when its invocation is `/impeccable critique`. Codex fails the reviewer before sending its prompt when an assigned skill is unavailable. Claude passes the configured allowlist directly to its native skill filter without a separate availability preflight.
+
+### Named subagents
+
+An implementer can hand parts of its work to other agents without loading their skills or MCP connections itself. List them in the implementer's `agent.ts`:
+
+```ts
+// .t3/agents/mod-developer/agent.ts
+export default {
+  model: "openai/gpt-5.4",
+  effort: "high",
+  subagents: [{ agent: "mod-assets", reuseThread: true }],
+};
+```
+
+```ts
+// .t3/agents/mod-assets/agent.ts
+export default {
+  model: "anthropic/claude-sonnet-4-6",
+  description: "Creates and fixes all textures, models and other artwork",
+};
+```
+
+Set `implementer: mod-developer` in the profile as usual. `mod-assets` is an ordinary agent folder with its own `instructions.md`, `skills/` and `connections/`. References follow the same project-before-global rules as the profile, and the resolved agents are saved with the workflow when you create it.
+
+The implementer sees only each agent's name, its `description` and how to call it, on its first turn and on every revision. Write a `description` that says what work belongs to that agent. T3 does not add a stage: the implementer decides when to delegate, including for fixes that reviewers request. To require it, say so in the implementer's `instructions.md`, for example "Delegate all artwork, including fixes from art reviews, to `mod-assets`."
+
+Each task runs in a T3 thread that you can open from the Agents panel. The agent works in the implementer's checkout with its own provider, model, effort, instructions, skills and connections. It gets the implementer's permission modes, or stricter ones if the implementer asks for them. Checks and reviews wait until all delegated tasks end and the implementer has received their results. If a task fails or you stop it, the implementer is told and can try again.
+
+`reuseThread` controls what the agent remembers:
+
+- `false` (default): every task starts in a new thread.
+- `true`: the agent keeps one thread for the whole workflow, across revisions and server restarts. Each task is a follow-up there, so it remembers its earlier work. Another workflow always gets its own thread.
+
+A reused thread takes one task at a time, and a request made while it is busy is refused. If you archive or delete that thread, the next request reports it instead of starting over without the history. Unarchive an archived thread to continue. After deleting it, start a new workflow to use that agent again.
+
+Only the implementer's `subagents` apply. The same field on a reviewer or a named subagent has no effect.
+
+### Example profile
 
 Profiles that still name a `planner` keep working; the entry is ignored.
 

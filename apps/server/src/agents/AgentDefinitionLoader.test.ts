@@ -223,6 +223,22 @@ it.layer(NodeServices.layer)("AgentDefinitionLoader", (it) => {
     );
   });
 
+  it.effect("loads the description and named subagents with reuse off by default", () =>
+    Effect.gen(function* () {
+      const { root, definition } = yield* fixture({
+        "agent.ts":
+          'export default { model: "openai/gpt-5.4", description: "Builds mods", subagents: [{ agent: "assets", reuseThread: true }, { agent: "sounds" }] };',
+        "instructions.md": "Develop.",
+      });
+      const resolved = yield* loadAgentDefinition(root, definition);
+      assert.equal(resolved.description, "Builds mods");
+      assert.deepEqual(resolved.subagents, [
+        { agent: "assets", reuseThread: true },
+        { agent: "sounds", reuseThread: false },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   describe.each([
     ["missing model", { "agent.ts": "export default {};" }, /configuration must declare/],
     [
@@ -246,6 +262,11 @@ it.layer(NodeServices.layer)("AgentDefinitionLoader", (it) => {
     [
       "runtime capabilities",
       { "agent.ts": 'export default { model: "openai/gpt-5.4", defaultTools: false };' },
+      /configuration must declare/,
+    ],
+    [
+      "invalid subagents",
+      { "agent.ts": 'export default { model: "openai/gpt-5.4", subagents: ["assets"] };' },
       /configuration must declare/,
     ],
     ["missing config", { "agent.ts": "" }, /configuration must declare/],

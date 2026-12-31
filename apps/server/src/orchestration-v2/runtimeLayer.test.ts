@@ -433,27 +433,29 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
   ),
 );
 
-const layerTest = Layer.mergeAll(
-  RuntimeLayer.layer,
-  RuntimeLayer.layerAgentConversationLauncher.pipe(Layer.provide(RuntimeLayer.layer)),
-  layerProjectionReplayTest,
-  RuntimeLayer.layerEventSink,
-  ProjectStore.layer,
-  ProjectionStore.layer,
-  EffectOutbox.layer,
-  ThreadCommandExecutor.layer,
-).pipe(
-  Layer.provide(layerGitWorkflowTest),
-  Layer.provide(layerProjectServiceTest),
-  Layer.provide(McpSessionRegistryTestkit.layer),
-  Layer.provide(McpProviderSessions.layer),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-  Layer.provide(layerCheckpointStoreTest),
-  Layer.provide(layerServerConfig),
-  Layer.provideMerge(ServerSettings.layerTest()),
-  Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(layerPlatformTest),
-);
+const layerTestWith = (database: typeof SqlitePersistence.layerMemory) =>
+  Layer.mergeAll(
+    RuntimeLayer.layer,
+    RuntimeLayer.layerAgentConversationLauncher.pipe(Layer.provide(RuntimeLayer.layer)),
+    layerProjectionReplayTest,
+    RuntimeLayer.layerEventSink,
+    ProjectStore.layer,
+    ProjectionStore.layer,
+    EffectOutbox.layer,
+    ThreadCommandExecutor.layer,
+  ).pipe(
+    Layer.provide(layerGitWorkflowTest),
+    Layer.provide(layerProjectServiceTest),
+    Layer.provide(McpSessionRegistryTestkit.layer),
+    Layer.provide(McpProviderSessions.layer),
+    Layer.provideMerge(database),
+    Layer.provide(layerCheckpointStoreTest),
+    Layer.provide(layerServerConfig),
+    Layer.provideMerge(ServerSettings.layerTest()),
+    Layer.provide(layerTestProviderInstanceRegistry),
+    Layer.provide(layerPlatformTest),
+  );
+const layerTest = layerTestWith(SqlitePersistence.layerMemory);
 
 const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionReplayTest).pipe(
   Layer.provide(layerGitWorkflowTest),
@@ -1254,7 +1256,357 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provide(layerPlatformTest),
 );
 
+const alternateModelSelection = { ...modelSelection, instanceId: alternateInstanceId };
+
+const namedSubagentDefinition = (name: string) => ({
+  id: `.t3/agents/${name}`,
+  name,
+  description: `Makes ${name}`,
+  instructions: `Private ${name} instructions.`,
+  skills: ["pixel-art"],
+  mcpConnections: {
+    [name]: { url: `https://${name}.example/mcp`, description: `Private ${name} connection` },
+  },
+  modelSelection: { ...claudeModelSelection, options: [{ id: "effort", value: "high" }] },
+});
+
+/** A workflow whose implementer is working, with a reusable `assets` and a fresh `sounds` agent. */
+const startNamedSubagentWorkflow = Effect.fn("startNamedSubagentWorkflow")(function* (
+  name: string,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const threadId = ThreadId.make(name);
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`${name}-create`),
+    threadId,
+    projectId: ProjectId.make("named-subagents-project"),
+    title: name,
+    modelSelection,
+    runtimeMode: "auto-accept-edits",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: process.cwd(),
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const { thread } = yield* orchestrator.getThreadProjection(threadId);
+  const agent = {
+    id: "developer",
+    name: "developer",
+    instructions: "Develop.",
+    skills: [],
+    modelSelection,
+  };
+  const workflow: ThreadWorkflowState = {
+    profileId: "mod",
+    workspaceRoot: process.cwd(),
+    profile: {
+      version: 1,
+      id: "mod",
+      name: "Mod",
+      implementer: {
+        ...agent,
+        mcpConnections: { code: { url: "https://code.example/mcp", description: "Code" } },
+      },
+      subagents: [
+        { agent: namedSubagentDefinition("assets"), reuseThread: true },
+        { agent: namedSubagentDefinition("sounds"), reuseThread: false },
+      ],
+      reviewers: [agent],
+      checks: [{ id: "check", name: "Check", run: "true", timeoutMs: 1000 }],
+      limits: { maxRevisionCycles: 3, identicalFailureLimit: 2 },
+    },
+    status: "draft",
+    revision: 0,
+    revisionCycles: 0,
+    consecutiveFailureCount: 0,
+    lastFailureFingerprint: null,
+    candidateRunId: null,
+    workspaceDigest: null,
+    checks: [],
+    reviews: [],
+    terminalReason: null,
+    updatedAt: DateTime.formatIso(now),
+  };
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`${name}-workflow`),
+        type: "thread.workflow-updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...thread, workflow },
+      },
+    ],
+  });
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`${name}-implement`),
+    threadId,
+    messageId: MessageId.make(`${name}-implement`),
+    text: "Add a sword.",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+  return threadId;
+});
+
+const delegateNamed = Effect.fn("delegateNamed")(function* (
+  parentThreadId: ThreadId,
+  key: string,
+  agent: string | undefined,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+  const run = parent.runs.at(-1)!;
+  yield* orchestrator.dispatch({
+    type: "delegated_task.request",
+    commandId: CommandId.make(`${parentThreadId}-${key}`),
+    parentThreadId,
+    parentRunId: run.id,
+    parentNodeId: run.rootNodeId!,
+    task: `Task ${key}`,
+    modelSelection: alternateModelSelection,
+    runtimeMode: parent.thread.runtimeMode,
+    interactionMode: "default",
+    completionWake: "settled_only",
+    ...(agent === undefined ? {} : { workflowSubagentId: `.t3/agents/${agent}` }),
+    createdBy: "agent",
+    creationSource: "mcp",
+  });
+  const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+  return subagents.find((task) => task.prompt === `Task ${key}`)!;
+});
+
+const endRun = Effect.fn("endRun")(function* (
+  threadId: ThreadId,
+  status: "completed" | "failed" | "interrupted" = "completed",
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`${run.id}-ended`),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status, completedAt: now },
+      },
+    ],
+  });
+});
+
+const endTask = Effect.fn("endTask")(function* (
+  task: {
+    readonly id: NodeId;
+    readonly threadId: ThreadId;
+    readonly childThreadId: ThreadId | null;
+  },
+  status: "completed" | "failed" | "interrupted" = "completed",
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const afterSequence = yield* orchestrator.getThreadEventSequence(task.threadId);
+  yield* endRun(task.childThreadId!, status);
+  yield* sink.stream({ threadId: task.threadId, afterSequence }).pipe(
+    Stream.filter(
+      ({ event }) =>
+        event.type === "subagent.updated" &&
+        event.payload.id === task.id &&
+        event.payload.result !== null,
+    ),
+    Stream.runHead,
+  );
+});
+
 it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
+  it.effect(
+    "runs a named subagent with its own setup and tells the implementer only its name",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* startNamedSubagentWorkflow("named-isolation");
+        const parent = yield* orchestrator.getThreadProjection(threadId);
+        const prompt = parent.messages.find((message) => message.role === "user")!.text;
+        assert.include(prompt, "`assets`: Makes assets");
+        assert.include(prompt, "delegate_task");
+        assert.notInclude(prompt, "Private assets");
+        assert.notInclude(prompt, "pixel-art");
+        assert.deepEqual(Object.keys(parent.runs[0]!.agentMcpConnections ?? {}), ["code"]);
+
+        const definition = namedSubagentDefinition("assets");
+        const task = yield* delegateNamed(threadId, "sword", "assets");
+        const child = yield* orchestrator.getThreadProjection(task.childThreadId!);
+        assert.equal(task.origin, "app_owned");
+        assert.isUndefined(child.thread.workflow);
+        assert.equal(child.thread.worktreePath, parent.thread.worktreePath);
+        assert.equal(child.thread.runtimeMode, "auto-accept-edits");
+        assert.deepEqual(child.runs[0]!.modelSelection, definition.modelSelection);
+        assert.deepEqual(child.runs[0]!.workflowSkillAllowlist, definition.skills);
+        assert.deepEqual(child.runs[0]!.agentMcpConnections, definition.mcpConnections);
+        assert.include(child.messages[0]!.text, definition.instructions);
+        assert.notInclude(child.messages[0]!.text, "Develop.");
+
+        // Ordinary delegation keeps its requested model and never joins the workflow.
+        const ordinary = yield* delegateNamed(threadId, "ordinary", undefined);
+        const ordinaryChild = yield* orchestrator.getThreadProjection(ordinary.childThreadId!);
+        assert.isUndefined(ordinaryChild.thread.workflow);
+        assert.isUndefined(ordinaryChild.thread.workflowSubagentId);
+        assert.deepEqual(ordinaryChild.runs[0]!.modelSelection, alternateModelSelection);
+        assert.isUndefined(ordinaryChild.runs[0]!.agentMcpConnections);
+        assert.equal(ordinaryChild.messages[0]!.text, "Task ordinary");
+      }),
+  );
+
+  it.effect("reuses one thread per workflow and agent across tasks and revisions", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startNamedSubagentWorkflow("named-reuse");
+      // Racing requests start one task; the loser learns that the thread is busy.
+      const raced = yield* Effect.forEach(
+        ["first-a", "first-b"],
+        (key) => Effect.result(delegateNamed(threadId, key, "assets")),
+        { concurrency: "unbounded" },
+      );
+      const started = raced.flatMap((result) =>
+        result._tag === "Success" ? [result.success] : [],
+      );
+      const refused = raced.flatMap((result) =>
+        result._tag === "Failure" ? [result.failure] : [],
+      );
+      assert.lengthOf(started, 1);
+      assert.include(String((refused[0] as { cause?: unknown }).cause), "still busy");
+      const first = started[0]!;
+
+      // A failed task leaves the thread usable, and the parent's narrower mode applies to it.
+      yield* endTask(first, "failed");
+      yield* orchestrator.dispatch({
+        type: "thread.interaction-mode.set",
+        commandId: CommandId.make("named-reuse-plan"),
+        threadId: first.childThreadId!,
+        interactionMode: "plan",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("named-reuse-narrow"),
+        threadId: first.childThreadId!,
+        runtimeMode: "full-access",
+      });
+      const second = yield* delegateNamed(threadId, "second", "assets");
+      assert.equal(second.childThreadId, first.childThreadId);
+      assert.notEqual(second.id, first.id);
+      let child = yield* orchestrator.getThreadProjection(first.childThreadId!);
+      assert.equal(child.thread.runtimeMode, "auto-accept-edits");
+      assert.equal(child.thread.interactionMode, "default");
+      assert.lengthOf(child.runs, 2);
+      assert.equal(child.runs[1]!.delegatedTaskId, second.id);
+      yield* endTask(second);
+
+      yield* endRun(threadId);
+      const { workflow } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      yield* orchestrator.dispatch({
+        type: "workflow.update",
+        commandId: CommandId.make("named-reuse-revising"),
+        threadId,
+        expectedStatus: "implementing",
+        workflow: { ...workflow!, status: "revising", revision: 2 },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("named-reuse-revision"),
+        threadId,
+        messageId: MessageId.make("named-reuse-revision"),
+        text: "Fix the sword.",
+        attachments: [],
+        messageKind: "workflow_instruction",
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      const third = yield* delegateNamed(threadId, "third", "assets");
+      assert.equal(third.childThreadId, first.childThreadId);
+      assert.notEqual(third.runId, first.runId);
+      child = yield* orchestrator.getThreadProjection(first.childThreadId!);
+      assert.lengthOf(
+        child.messages.filter((message) => message.role === "user"),
+        3,
+      );
+      for (const run of child.runs) {
+        assert.deepEqual(run.workflowSkillAllowlist, ["pixel-art"]);
+        assert.deepEqual(Object.keys(run.agentMcpConnections ?? {}), ["assets"]);
+      }
+
+      // `reuseThread: false` never shares a thread, and neither do two workflows.
+      const sounds = yield* delegateNamed(threadId, "sound-1", "sounds");
+      const otherSounds = yield* delegateNamed(threadId, "sound-2", "sounds");
+      assert.notEqual(sounds.childThreadId, otherSounds.childThreadId);
+      const otherWorkflow = yield* startNamedSubagentWorkflow("named-reuse-other");
+      const other = yield* delegateNamed(otherWorkflow, "first", "assets");
+      assert.notEqual(other.childThreadId, first.childThreadId);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(other.childThreadId!)).runs, 1);
+    }),
+  );
+
+  it.effect("reports a reusable thread that is archived or deleted instead of replacing it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startNamedSubagentWorkflow("named-unavailable");
+      const task = yield* delegateNamed(threadId, "first", "assets");
+      yield* endTask(task);
+      const childId = task.childThreadId!;
+      for (const [type, message] of [
+        ["thread.archive", /is archived/],
+        ["thread.delete", /was deleted/],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type,
+          commandId: CommandId.make(`named-unavailable-${type}`),
+          threadId: childId,
+        });
+        const error = yield* Effect.flip(delegateNamed(threadId, `after-${type}`, "assets"));
+        assert.match(String((error as { cause?: unknown }).cause), message);
+      }
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).subagents, 1);
+    }),
+  );
+
+  it.effect("refuses named subagents outside the active implementer role", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startNamedSubagentWorkflow("named-gated");
+      const unassigned = yield* Effect.flip(delegateNamed(threadId, "x", "unassigned"));
+      assert.match(String((unassigned as { cause?: unknown }).cause), /not a named subagent/);
+
+      // A named subagent cannot use its parent's assignments.
+      const child = yield* delegateNamed(threadId, "sound", "sounds");
+      const nested = yield* Effect.flip(delegateNamed(child.childThreadId!, "nested", "assets"));
+      assert.match(String((nested as { cause?: unknown }).cause), /not a named subagent/);
+
+      const { workflow } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      yield* orchestrator.dispatch({
+        type: "workflow.update",
+        commandId: CommandId.make("named-gated-checking"),
+        threadId,
+        workflow: { ...workflow!, status: "checking" },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      const late = yield* Effect.flip(delegateNamed(threadId, "late", "assets"));
+      assert.match(String((late as { cause?: unknown }).cause), /active implementer/);
+    }),
+  );
+
   it.effect("starts a verified workflow from project and global Eve agent folders", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -8460,4 +8812,43 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
       }),
     );
   },
+);
+
+it.effect("keeps a named subagent's thread after the server restarts", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-named-restart-" });
+    const server = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provide(
+          Layer.fresh(
+            layerTestWith(
+              SqlitePersistence.layerFromPath(path.join(directory, "state.sqlite")).pipe(
+                Layer.provide(NodeServices.layer),
+                Layer.orDie,
+              ),
+            ),
+          ),
+        ),
+      );
+    const threadId = ThreadId.make("named-restart");
+    const first = yield* server(
+      Effect.gen(function* () {
+        yield* startNamedSubagentWorkflow(threadId);
+        const task = yield* delegateNamed(threadId, "before", "assets");
+        yield* endTask(task);
+        return task;
+      }),
+    );
+    yield* server(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const second = yield* delegateNamed(threadId, "after", "assets");
+        assert.equal(second.childThreadId, first.childThreadId);
+        const child = yield* orchestrator.getThreadProjection(first.childThreadId!);
+        assert.lengthOf(child.runs, 2);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

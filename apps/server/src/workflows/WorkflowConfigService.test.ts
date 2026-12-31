@@ -385,7 +385,69 @@ it.layer(testLayer)("WorkflowConfigService", (it) => {
       );
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure") {
-        assert.match(result.failure.detail, /only reviewers support skill allowlists/);
+        assert.match(
+          result.failure.detail,
+          /only reviewers and named subagents support skill allowlists/,
+        );
+      }
+    }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
+  );
+
+  it.effect("snapshots the implementer's named subagents, preferring project agents", () =>
+    Effect.gen(function* () {
+      const home = yield* HostProcess.HomeDirectory;
+      const fs = yield* FileSystem.FileSystem;
+      const workflows = yield* WorkflowConfigService;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workspace-" });
+      const configure = (subagents: string) =>
+        writeYaml(
+          `${workspaceRoot}/.t3/agents/implementer/agent.ts`,
+          `export default { model: "openai/gpt-5.4", subagents: ${subagents} };`,
+        );
+      const resolve = workflows.resolveProfile({
+        projectId: ProjectId.make(workspaceRoot),
+        profileId: "reusable",
+      });
+      for (const role of ["implementer", "reviewer"]) {
+        yield* writeAgent(workspaceRoot, role, `Act as ${role}.`);
+      }
+      yield* writeYaml(`${workspaceRoot}/.t3/workflows/profiles/reusable.json`, reusableProfile());
+      const { profile: plain } = yield* resolve;
+      assert.isFalse("subagents" in plain);
+
+      yield* writeAgent(home, "assets", "Global assets.");
+      yield* writeAgent(home, "sounds", "Global sounds.");
+      yield* writeAgent(workspaceRoot, "assets", "Project assets.");
+      yield* writeYaml(
+        `${workspaceRoot}/.t3/agents/assets/agent.ts`,
+        'export default { model: "anthropic/claude-sonnet-4-6", effort: "high", description: "Makes art" };',
+      );
+      yield* writeYaml(`${workspaceRoot}/.t3/agents/assets/skills/pixel-art.md`, "Native skill.");
+      yield* writeYaml(
+        `${workspaceRoot}/.t3/agents/assets/connections/art.ts`,
+        'export default { url: "https://art.example/mcp", description: "Art" };',
+      );
+      yield* configure('[{ agent: "assets", reuseThread: true }, { agent: "sounds" }]');
+      const { profile } = yield* resolve;
+      const [assets, sounds] = profile.subagents ?? [];
+      assert.isTrue(assets!.reuseThread);
+      assert.equal(assets!.agent.instructions, "Project assets.");
+      assert.equal(assets!.agent.description, "Makes art");
+      assert.equal(assets!.agent.modelSelection.instanceId, "claudeAgent");
+      assert.deepEqual(assets!.agent.modelSelection.options, [{ id: "effort", value: "high" }]);
+      assert.deepEqual(assets!.agent.skills, ["pixel-art"]);
+      assert.deepEqual(Object.keys(assets!.agent.mcpConnections ?? {}), ["art"]);
+      assert.isFalse(sounds!.reuseThread);
+      assert.equal(sounds!.agent.instructions, "Global sounds.");
+      assert.isUndefined(profile.implementer.mcpConnections);
+
+      for (const [subagents, message] of [
+        ['[{ agent: "missing" }]', /missing/],
+        ['[{ agent: "assets" }, { agent: ".t3/agents/assets" }]', /more than once/],
+        ['[{ agent: "implementer" }]', /cannot list itself/],
+      ] as const) {
+        yield* configure(subagents);
+        assert.match((yield* Effect.flip(resolve)).detail, message);
       }
     }).pipe(Effect.provideServiceEffect(HostProcess.HomeDirectory, testHome), Effect.scoped),
   );

@@ -659,6 +659,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   /** Absent/null for ordinary threads. Workflow configuration is snapshotted at creation. */
   workflow: Schema.optional(Schema.NullOr(ThreadWorkflowState)),
+  /** The parent workflow's named subagent this child runs as; its profile holds the definition. */
+  workflowSubagentId: Schema.optional(TrimmedNonEmptyString),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
@@ -4374,6 +4376,8 @@ export const OrchestrationV2Command = Schema.Union([
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+    /** Runs the task as this subagent of the parent's workflow, whatever `modelSelection` says. */
+    workflowSubagentId: Schema.optional(TrimmedNonEmptyString),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

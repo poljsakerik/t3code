@@ -44,10 +44,20 @@ export const AgentMcpConnections = Schema.Record(
 );
 export type AgentMcpConnections = typeof AgentMcpConnections.Type;
 
+/** A catalog agent that a workflow implementer may delegate to. */
+export const AgentSubagentReference = Schema.Struct({
+  agent: TrimmedNonEmptyString,
+  reuseThread: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+});
+export type AgentSubagentReference = typeof AgentSubagentReference.Type;
+
 /** Frozen, provider-independent input to T3's agent harnesses. */
 export const ResolvedAgentDefinition = Schema.Struct({
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
+  description: Schema.optional(TrimmedNonEmptyString),
+  /** Only a verified workflow's implementer role reads these. */
+  subagents: Schema.optional(Schema.Array(AgentSubagentReference)),
   skills: Schema.Array(AgentSkillName)
     .check(Schema.isMaxLength(20), Schema.isUnique())
     .pipe(Schema.withDecodingDefault(Effect.succeed([]))),

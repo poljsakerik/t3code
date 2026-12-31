@@ -2394,6 +2394,20 @@ it("keeps workflow verification rounds visible with check and approval progress"
     projected(completion, 1),
   ]);
   expect(approvedFeed.map((entry) => entry.type)).toEqual(["activity-group", "message"]);
+
+  const revisedFeed = buildThreadFeed([
+    projected(
+      { ...verification, phase: "approved", status: "completed", revisedAfterReview: true },
+      0,
+    ),
+  ]);
+  expect(
+    revisedFeed[0]?.type === "activity-group" ? revisedFeed[0].activities[0] : null,
+  ).toMatchObject({
+    summary: "Revision 2: revised, not re-reviewed",
+    detail: "1/1 checks",
+    status: "neutral",
+  });
 });
 
 describe("retained v2 feed presentation", () => {

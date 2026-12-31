@@ -91,6 +91,19 @@ describe("WorkflowVerificationCard", () => {
     expect(markup).not.toContain("Implement selected");
   });
 
+  it("does not call an unreviewed revision verified", () => {
+    const revised = {
+      ...(item as object),
+      phase: "approved",
+      reviews: [],
+      revisedAfterReview: true,
+    };
+    const markup = render(<WorkflowVerificationCard item={revised as never} />);
+    expect(markup).toContain("Revised, not re-reviewed");
+    expect(markup).not.toContain("Verified");
+    expect(markup).not.toContain("approvals");
+  });
+
   it("offers the findings of a finished requested review for implementation", () => {
     const markup = render(
       <WorkflowVerificationCard item={{ ...(item as object), reviewOnly: true } as never} />,

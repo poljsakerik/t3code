@@ -5830,6 +5830,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       checks: [...workflow.checks],
       reviews: [...workflow.reviews],
       terminalReason: workflow.terminalReason,
+      ...(verificationState.revisedAfterReview ? { revisedAfterReview: true } : {}),
     };
     yield* emitEvent({
       type: "turn-item.updated",
@@ -10353,7 +10354,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: thread,
       });
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
-      workflowPromptPrefix = implementerPromptPrefix(workflow.profile, workflowStage);
+      workflowPromptPrefix = implementerPromptPrefix(
+        workflow.profile,
+        workflow.revisedAfterReview ? "resumeAfterReview" : workflowStage,
+      );
     }
 
     // Native goal commands must not steer an existing turn.

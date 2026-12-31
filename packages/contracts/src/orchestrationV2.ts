@@ -2362,6 +2362,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("workflow_verification"),
       reviewOnly: Schema.optional(Schema.Boolean),
+      /** This revision answers the only review, so `approved` means its checks passed. */
+      revisedAfterReview: ThreadWorkflowState.fields.revisedAfterReview,
       profileId: TrimmedNonEmptyString,
       profileName: TrimmedNonEmptyString,
       revision: NonNegativeInt,

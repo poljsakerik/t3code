@@ -841,6 +841,7 @@ export function resolveSidebarThreadStatus(
           unread: isUnread,
         });
   const workflowStatus = thread.workflow?.status;
+  const revisedAfterReview = thread.workflow?.revisedAfterReview === true;
   // A request blocked on the user outranks the workflow phase: "Implementing"
   // would hide that the implementer is waiting on an answer.
   const isBlockedOnUser =
@@ -858,7 +859,7 @@ export function resolveSidebarThreadStatus(
             checking: gt`Checking`,
             reviewing: gt`Reviewing`,
             revising: gt`Revising`,
-            done: gt`Verified`,
+            done: revisedAfterReview ? gt`Not re-reviewed` : gt`Verified`,
             needs_human: gt`Needs human`,
           }[workflowStatus],
           icon:
@@ -872,7 +873,7 @@ export function resolveSidebarThreadStatus(
           className:
             workflowStatus === "needs_human"
               ? "text-warning-foreground"
-              : workflowStatus === "done"
+              : workflowStatus === "done" && !revisedAfterReview
                 ? "text-success-foreground"
                 : "text-info-foreground",
         }

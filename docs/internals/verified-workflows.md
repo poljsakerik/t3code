@@ -46,4 +46,11 @@ An implementer's `subagents` are resolved into the profile snapshot. A child thr
 
 Any rejection or invalid reviewer result starts a new implementer revision, after which every check and every reviewer runs again. The coordinator dispatches that provider input as a distinct hidden `workflow_instruction` turn item: adapters still receive ordinary turn-start input, but the durable timeline does not model it as a `user_message`. Repeated identical failures and exhausted revision limits transition to `needs_human`; a human-authored message starts a fresh revision with that guidance.
 
+A profile with `limits.reviewOnce` replaces that loop. Its one review round sends every finding back, and `revisedAfterReview` on the workflow state then routes each later revision to `done` on passing checks alone.
+
+- The ending stays `done` and `approved`, with `revisedAfterReview` beside it on the state, the shell summary and the `workflow_verification` item. A new status or phase literal would make clients that predate it fail to decode the whole thread. Anything that presents `done` or `approved` as verified must check the field.
+- `revisedAfterReview` is set when the findings are sent, not when reviewers start. A round that ends without findings to send (failed reviewers, a changed workspace) may therefore run again, but only after a human message, so no path loops on its own.
+- The coordinator writes `revising` before it sends the findings. If the server stops between the two, it sends them again on recovery. In the default loop a second review would catch the unread findings; here nothing would.
+- Only the last response is published, so every prompt after the review asks for the account of all findings again.
+
 The web command palette currently starts the `default` profile. Workflow metadata travels through the shared launch contract, so other clients can create the same thread kind without provider-specific behavior.

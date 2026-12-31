@@ -423,3 +423,215 @@ it.effect("checks the workspace only after delegated work and its results are se
     assert.notInclude(command.text, "Act as assets.");
   }),
 );
+
+describe("reviewOnce", () => {
+  type Reviewed = WorkflowReview | "invalid";
+  const finding = (severity: "blocking" | "advisory", title: string) => ({
+    id: title.toLowerCase().replaceAll(" ", "-"),
+    severity,
+    title,
+    description: `${title} description`,
+  });
+  const approve = (...findings: ReadonlyArray<ReturnType<typeof finding>>): WorkflowReview => ({
+    verdict: "approve",
+    summary: "Fine",
+    findings,
+  });
+  const reject = (...findings: ReadonlyArray<ReturnType<typeof finding>>): WorkflowReview => ({
+    verdict: "request_changes",
+    summary: "Not fine",
+    findings,
+  });
+
+  /** Runs the real coordinator until the workflow ends; every implementer turn succeeds at once. */
+  const simulate = Effect.fnUntraced(function* (input: {
+    /** Exit code of each check run in order; later ones pass. */
+    readonly checks?: ReadonlyArray<number>;
+    readonly reviews: ReadonlyArray<Reviewed>;
+    readonly from?: Partial<ThreadWorkflowState>;
+  }) {
+    const threadId = ThreadId.make("review-once");
+    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    const ended = yield* Queue.unbounded<ThreadWorkflowState>();
+    const reviewTexts = yield* Effect.forEach(input.reviews, (review) =>
+      review === "invalid" ? Effect.succeed("not json") : encodeReview(review),
+    );
+    const checks = [...(input.checks ?? [])];
+    const runs = [{ id: RunId.make("run-1"), status: "completed", checkpointId: "checkpoint-1" }];
+    const prompts: string[] = [];
+    let reviewRounds = 0;
+    let current: ThreadWorkflowState = {
+      ...workflow,
+      profile: {
+        ...workflow.profile!,
+        limits: { reviewOnce: true, maxRevisionCycles: 1, identicalFailureLimit: 2 },
+      },
+      status: "implementing",
+      ...input.from,
+    };
+    const threads: WorkflowThreads = {
+      getThreadProjection: (id) => {
+        const reviewer = current.reviews.findIndex((review) => review.reviewerThreadId === id);
+        return Effect.succeed(
+          (id === threadId
+            ? { thread: { id, workflow: current }, runs: [...runs], subagents: [] }
+            : {
+                runs: [{ id: RunId.make("review"), status: "completed" }],
+                messages: [
+                  { runId: RunId.make("review"), role: "assistant", text: reviewTexts[reviewer] },
+                ],
+              }) as unknown as OrchestrationV2ThreadProjection,
+        );
+      },
+      dispatch: (command) =>
+        Effect.gen(function* () {
+          if (command.type === "workflow.update") {
+            if (command.workflow.status === "reviewing" && current.status !== "reviewing") {
+              reviewRounds++;
+            }
+            current = command.workflow;
+            yield* Queue.offer(events, {
+              type: "thread.workflow-updated",
+              threadId,
+              payload: { id: threadId, workflow: current },
+            } as unknown as OrchestrationV2DomainEvent);
+            if (current.status === "done" || current.status === "needs_human") {
+              yield* Queue.offer(ended, current);
+            }
+          } else if (command.type === "message.dispatch") {
+            prompts.push(command.text);
+            const id = RunId.make(`run-${runs.length + 1}`);
+            runs.push({ id, status: "completed", checkpointId: `checkpoint-${id}` });
+            yield* Queue.offer(events, {
+              type: "run.updated",
+              threadId,
+            } as OrchestrationV2DomainEvent);
+          }
+          return { sequence: 1, storedEvents: [] };
+        }),
+      streamDomainEvents: Stream.fromQueue(events),
+    };
+    const processes: ProcessRunner["Service"] = {
+      run: (command) =>
+        Effect.succeed({
+          stdout: "",
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(command.command === "git" ? 0 : (checks.shift() ?? 0)),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        }),
+    };
+    yield* start(threads, processes, [threadId]);
+    const result = yield* Queue.take(ended);
+    return { result, prompts, reviewRounds };
+  });
+
+  it.effect("sends every finding back once and finishes on checks alone", () =>
+    Effect.gen(function* () {
+      const { result, prompts, reviewRounds } = yield* simulate({
+        // The build breaks before the review and once more after it would exceed the limit of 1.
+        checks: [1, 0, 0],
+        reviews: [
+          approve(finding("advisory", "Missing food tag")),
+          reject(finding("blocking", "Crash on load")),
+        ],
+      });
+      assert.equal(result.status, "done");
+      assert.isTrue(result.revisedAfterReview);
+      assert.isEmpty(result.reviews);
+      assert.equal(reviewRounds, 1);
+      assert.lengthOf(prompts, 2);
+      assert.include(prompts[0], "Check Tests failed");
+      assert.include(prompts[1], "[correctness/missing-food-tag] (advisory)");
+      assert.include(prompts[1], "[maintainability/crash-on-load] (blocking)");
+      assert.include(prompts[1], "explicitly why you did not");
+    }),
+  );
+
+  it.effect("revises for advisories even when every reviewer approves", () =>
+    Effect.gen(function* () {
+      const { result, prompts, reviewRounds } = yield* simulate({
+        reviews: [approve(finding("advisory", "Missing food tag")), approve()],
+      });
+      assert.equal(result.status, "done");
+      assert.isTrue(result.revisedAfterReview);
+      assert.lengthOf(prompts, 1);
+      assert.equal(reviewRounds, 1);
+    }),
+  );
+
+  it.effect("stays verified when reviewers have nothing to report", () =>
+    Effect.gen(function* () {
+      const { result, prompts } = yield* simulate({ reviews: [approve(), approve()] });
+      assert.equal(result.status, "done");
+      assert.isUndefined(result.revisedAfterReview);
+      assert.isEmpty(prompts);
+    }),
+  );
+
+  it.effect("bounds check repairs after the review without another review", () =>
+    Effect.gen(function* () {
+      const { result, prompts, reviewRounds } = yield* simulate({
+        checks: [0, 1, 1],
+        reviews: [approve(finding("advisory", "Missing food tag")), approve()],
+      });
+      assert.equal(result.status, "needs_human");
+      assert.match(result.terminalReason ?? "", /limit of 1 repairs for failed checks/);
+      assert.equal(reviewRounds, 1);
+      assert.lengthOf(prompts, 2);
+      // The account of the findings must survive in the response that is finally published.
+      assert.include(prompts[1], "explicitly why you did not");
+    }),
+  );
+
+  it.effect("asks for help when an invalid review leaves nothing to revise", () =>
+    Effect.gen(function* () {
+      const { result, prompts } = yield* simulate({ reviews: [approve(), "invalid"] });
+      assert.equal(result.status, "needs_human");
+      assert.equal(result.terminalReason, "No valid review from: maintainability.");
+      assert.isUndefined(result.revisedAfterReview);
+      assert.isEmpty(prompts);
+    }),
+  );
+
+  it.effect("still revises for the valid reviews and names the missing one at the end", () =>
+    Effect.gen(function* () {
+      const { result, prompts } = yield* simulate({ reviews: [reject(), "invalid"] });
+      assert.equal(result.status, "done");
+      assert.isTrue(result.revisedAfterReview);
+      assert.equal(result.terminalReason, "No valid review from: maintainability.");
+      assert.include(prompts[0], "[correctness] (blocking) Changes requested: Not fine");
+    }),
+  );
+
+  it.effect("sends the feedback after a restart instead of finishing with it unread", () =>
+    Effect.gen(function* () {
+      const { result, prompts, reviewRounds } = yield* simulate({
+        reviews: [],
+        from: {
+          status: "revising",
+          revision: 2,
+          revisedAfterReview: true,
+          candidateRunId: RunId.make("run-1"),
+          reviews: [
+            {
+              reviewerId: "correctness",
+              reviewerThreadId: ThreadId.make("review-correctness"),
+              revision: 1,
+              status: "completed",
+              review: approve(finding("advisory", "Missing food tag")),
+              error: null,
+            },
+          ],
+        },
+      });
+      assert.equal(result.status, "done");
+      assert.lengthOf(prompts, 1);
+      assert.include(prompts[0], "Missing food tag");
+      assert.equal(reviewRounds, 0);
+    }),
+  );
+});

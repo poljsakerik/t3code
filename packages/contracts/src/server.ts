@@ -1247,6 +1247,8 @@ export const ServerConfig = Schema.Struct({
   refusedUpdates: Schema.optionalKey(Schema.Array(ServerUpdateRefusal)),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   agentConversations: Schema.optionalKey(Schema.Boolean),
+  /** `thread.review` accepts threads whose verified workflow is done. */
+  workflowReviewRequests: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
    * `getThreadFamily` and `getWorktreeThreadIds` serve the rows it leaves out.

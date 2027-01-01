@@ -1558,6 +1558,143 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect("keeps named subagents available in ordinary turns after the workflow ends", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startNamedSubagentWorkflow("named-after-done");
+      const first = yield* delegateNamed(threadId, "first", "assets");
+      yield* endTask(first);
+      yield* endRun(threadId);
+      const { workflow } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      yield* orchestrator.dispatch({
+        type: "workflow.update",
+        commandId: CommandId.make("named-after-done-finish"),
+        threadId,
+        workflow: { ...workflow!, status: "done", revisedAfterReview: true },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("named-after-done-follow-up"),
+        threadId,
+        messageId: MessageId.make("named-after-done-follow-up"),
+        text: "Add a shield too.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const second = yield* delegateNamed(threadId, "second", "assets");
+      assert.equal(second.childThreadId, first.childThreadId);
+      const child = yield* orchestrator.getThreadProjection(first.childThreadId!);
+      assert.deepEqual(child.runs[1]!.workflowSkillAllowlist, ["pixel-art"]);
+      assert.deepEqual(Object.keys(child.runs[1]!.agentMcpConnections ?? {}), ["assets"]);
+      const { thread } = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(thread.workflow?.status, "done");
+    }),
+  );
+
+  it.effect("reruns every saved reviewer once the workflow is done", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = yield* startNamedSubagentWorkflow("rerun-reviewers");
+      yield* endRun(threadId);
+      const setWorkflow = Effect.fn("setWorkflow")(function* (
+        change: Partial<ThreadWorkflowState>,
+      ) {
+        const { workflow } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        yield* orchestrator.dispatch({
+          type: "workflow.update",
+          commandId: CommandId.make(`rerun-reviewers-set-${change.status}`),
+          threadId,
+          workflow: { ...workflow!, ...change },
+          createdBy: "system",
+          creationSource: "server",
+        });
+      });
+      const requestReview = Effect.fn("requestReview")(function* (key: string) {
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        yield* orchestrator.dispatch({
+          type: "thread.review",
+          commandId: CommandId.make(`rerun-reviewers-${key}`),
+          threadId,
+          runId: runs.at(-1)!.id,
+          agents: "workflow_reviewers",
+          createdBy: "user",
+          creationSource: "web",
+        });
+      });
+      // Guidance after the only review is stored behind its own implementer prompt.
+      const { workflow } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      yield* setWorkflow({
+        status: "needs_human",
+        revisedAfterReview: true,
+        profile: { ...workflow!.profile!, reviewers: [namedSubagentDefinition("reviews")] },
+      });
+      const early = yield* Effect.flip(requestReview("early"));
+      assert.match(String((early as { cause?: unknown }).cause), /manages its own reviews/);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("rerun-reviewers-guidance"),
+        threadId,
+        messageId: MessageId.make("rerun-reviewers-guidance"),
+        text: "Make it blue.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* endRun(threadId);
+      yield* setWorkflow({ status: "done" });
+
+      yield* requestReview("done");
+      assert.equal((yield* Effect.exit(requestReview("duplicate")))._tag, "Failure");
+      const parent = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(parent.thread.workflow?.status, "done");
+      assert.lengthOf(parent.subagents, 1);
+      const task = parent.subagents[0]!;
+      const child = yield* orchestrator.getThreadProjection(task.childThreadId!);
+      const prompt = child.messages[0]!.text;
+      assert.include(prompt, "Private reviews instructions.");
+      assert.deepEqual(child.runs[0]!.workflowSkillAllowlist, ["pixel-art"]);
+      assert.deepEqual(Object.keys(child.runs[0]!.agentMcpConnections ?? {}), ["reviews"]);
+      assert.include(prompt, "Add a sword.");
+      assert.include(prompt, "Make it blue.");
+      assert.notInclude(prompt, "Named subagents");
+      assert.notInclude(prompt, "required human guidance");
+
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("rerun-reviewers-response"),
+            type: "message.updated",
+            threadId: child.thread.id,
+            runId: child.runs[0]!.id,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...child.messages[0]!,
+              id: MessageId.make("rerun-reviewers-response"),
+              role: "assistant",
+              text: '{"verdict":"approve","summary":"Good.","findings":[]}',
+              streaming: false,
+            },
+          },
+        ],
+      });
+      yield* endTask(task);
+      const reviewed = yield* orchestrator.getThreadProjection(threadId);
+      const card = reviewed.turnItems.find(
+        (item) => item.type === "workflow_verification" && item.reviewOnly === true,
+      );
+      assert.equal(card?.type === "workflow_verification" && card.phase, "approved");
+      assert.equal(card?.type === "workflow_verification" && card.profileName, "Mod");
+      assert.equal(reviewed.thread.workflow?.status, "done");
+      assert.lengthOf(reviewed.runs, 2);
+    }),
+  );
+
   it.effect("reports a reusable thread that is archived or deleted instead of replacing it", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1581,7 +1718,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
-  it.effect("refuses named subagents outside the active implementer role", () =>
+  it.effect("refuses unassigned, nested and mid-verification use of named subagents", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = yield* startNamedSubagentWorkflow("named-gated");
@@ -1603,7 +1740,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         creationSource: "server",
       });
       const late = yield* Effect.flip(delegateNamed(threadId, "late", "assets"));
-      assert.match(String((late as { cause?: unknown }).cause), /active implementer/);
+      assert.match(String((late as { cause?: unknown }).cause), /while checks and reviews run/);
     }),
   );
 
@@ -2121,7 +2258,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           terminalReason: null,
           updatedAt: DateTime.formatIso(now),
         };
-        for (const status of ["reviewing", "done", "needs_human"] as const) {
+        for (const status of ["reviewing", "needs_human"] as const) {
           yield* sink.write({
             events: [
               {

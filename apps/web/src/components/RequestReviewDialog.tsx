@@ -7,6 +7,8 @@ import {
   type AgentDefinitionGetInput,
 } from "@t3tools/contracts/agentDefinitions";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import * as Atom from "effect/reactivity/Atom";
 import { useRef, useState } from "react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -27,11 +29,50 @@ import {
   DialogPopup,
   DialogTitle,
 } from "./ui/dialog";
+import { toastManager } from "./ui/toast";
 
 const reviewThreadAtom = Atom.make<ScopedThreadRef | null>(null).pipe(Atom.keepAlive);
 
 export function openRequestReviewDialog(threadRef: ScopedThreadRef) {
   appAtomRegistry.set(reviewThreadAtom, threadRef);
+}
+
+/** Starts every reviewer of the thread's finished workflow, without opening the picker. */
+export function useRerunWorkflowReviewers() {
+  const gt = useGT();
+  const resolve = useMessages();
+  const dispatch = useAtomCommand(orchestrationEnvironment.v2.dispatchCommand, {
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const rerun = async (threadRef: ScopedThreadRef, runId: RunId) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    const result = await dispatch({
+      environmentId: threadRef.environmentId,
+      input: {
+        type: "thread.review",
+        commandId: CommandId.make(randomUUID()),
+        threadId: threadRef.threadId,
+        runId,
+        agents: "workflow_reviewers",
+        createdBy: "user",
+        creationSource: "web",
+      },
+    });
+    busyRef.current = false;
+    setBusy(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not start reviews`,
+        description: formatEnvironmentQueryError(result.cause, resolve),
+      });
+    }
+  };
+  return { busy, rerun };
 }
 
 export function RequestReviewDialogHost() {

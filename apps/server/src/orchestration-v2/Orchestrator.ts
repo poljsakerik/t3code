@@ -13,7 +13,7 @@ import { WorkflowConfigService } from "../workflows/WorkflowConfigService.ts";
 import { implementerPromptPrefix, workflowRequest } from "../workflows/WorkflowPrompts.ts";
 import {
   findWorkflowSubagent,
-  workflowImplementerIsActive,
+  workflowIsVerifying,
   workflowSubagentPrompt,
   workflowSubagentThreadId,
 } from "../workflows/WorkflowSubagents.ts";
@@ -13175,8 +13175,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         `Agent ${command.workflowSubagentId} is not a named subagent of this thread's workflow.`,
       );
     }
-    if (!workflowImplementerIsActive(parentThread.workflow) || !isActiveRun(parentRun)) {
-      return yield* reject("Only a workflow's active implementer can use its named subagents.");
+    if (workflowIsVerifying(parentThread.workflow)) {
+      return yield* reject("Named subagents are unavailable while checks and reviews run.");
+    }
+    if (!isActiveRun(parentRun)) {
+      return yield* reject("Only an active turn can use its workflow's named subagents.");
     }
     if (command.workspaceStrategy !== undefined) {
       return yield* reject("A named subagent works in the implementer's checkout.");
@@ -13757,30 +13760,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause:
           projection.thread.workflow != null
-            ? "Verified workflows manage their own reviews."
+            ? "A verified workflow manages its own reviews until it is done and its agents have finished."
             : "Wait for the latest task and its agents to finish before requesting a review.",
       });
     }
-    if (Option.isNone(agentDefinitions)) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "The agent catalog is unavailable.",
-      });
+    const profile = projection.thread.workflow?.profile;
+    let reviewers: ReadonlyArray<ResolvedAgentDefinition>;
+    if (command.agents === "workflow_reviewers") {
+      if (profile === undefined) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This thread has no verified workflow with saved reviewers.",
+        });
+      }
+      reviewers = profile.reviewers.map((reviewer) => ({
+        ...reviewer,
+        modelSelection: reviewer.modelSelection ?? projection.thread.modelSelection,
+      }));
+    } else {
+      if (Option.isNone(agentDefinitions)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The agent catalog is unavailable.",
+        });
+      }
+      const catalog = agentDefinitions.value;
+      reviewers = yield* mapDispatchError(command)(
+        Effect.forEach(command.agents, (agent) => catalog.resolve(agent)),
+      );
     }
-    const catalog = agentDefinitions.value;
-    const reviewers = yield* mapDispatchError(command)(
-      Effect.forEach(command.agents, (agent) => catalog.resolve(agent)),
-    );
-    const context = projection.messages
-      .filter(
-        (message) =>
-          message.role === "user" || (message.runId === run.id && message.role === "assistant"),
-      )
-      .slice(-12)
-      .map((message) => `${message.role}: ${message.text.slice(0, 4_000)}`)
-      .join("\n\n")
-      .slice(-24_000);
+    // Workflow messages are stored with the implementer's prompt, which reviewers must not follow.
+    const context =
+      profile === undefined
+        ? projection.messages
+            .filter(
+              (message) =>
+                message.role === "user" ||
+                (message.runId === run.id && message.role === "assistant"),
+            )
+            .slice(-12)
+            .map((message) => `${message.role}: ${message.text.slice(0, 4_000)}`)
+            .join("\n\n")
+            .slice(-24_000)
+        : `User request:\n${workflowRequest(profile, projection.messages)}\n\nLatest response:\n${
+            projection.messages
+              .findLast((message) => message.runId === run.id && message.role === "assistant")
+              ?.text.slice(0, 4_000) ?? ""
+          }`;
     const parentNode = projection.nodes.find((node) => node.id === run.rootNodeId);
     if (parentNode === undefined) {
       return yield* new OrchestratorDispatchError({
@@ -13854,7 +13882,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "workflow_verification",
         reviewOnly: true,
         profileId: "standalone-review",
-        profileName: "Agent review",
+        profileName:
+          command.agents === "workflow_reviewers" && profile !== undefined
+            ? profile.name
+            : "Agent review",
         revision,
         phase: "reviewing",
         configuredChecks: [],

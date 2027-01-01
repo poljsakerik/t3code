@@ -1854,10 +1854,10 @@ function ThreadDetailBody(
     ) : props.serverConfig?.agentConversations &&
       props.canOperateThread &&
       !isProviderSubagent &&
-      props.selectedThread.projectId !== null &&
-      !props.selectedThread.workflow ? (
+      props.selectedThread.projectId !== null ? (
       <RequestReviewControl
         key={selectedThreadKey}
+        serverConfig={props.serverConfig}
         environmentId={props.environmentId}
         threadId={props.selectedThread.id}
       />

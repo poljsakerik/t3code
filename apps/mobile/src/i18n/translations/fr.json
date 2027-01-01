@@ -6805,6 +6805,7 @@
   "5775e5e751d0b204": "Saisissez un chemin relatif à l’espace de travail du fil. Un fichier existant à ce chemin sera remplacé.",
   "a4c719dc1000e7a4": ["Sous-agent ", ["modelDescription"], ", ", ["statusLabel"], ". Il travaille seul et ne peut pas recevoir de messages."],
   "3c7d6219554ab7dc": "Trop de pièces jointes.",
+  "f4943c5b3b0caeb7": "Relancer tous les relecteurs",
   "919709c60221f897": "Impossible de démarrer les revues. Réessayez.",
   "69131225759af39f": "Sélectionnez des agents pour examiner cette tâche en parallèle. Ouvrez chaque agent dans la conversation pour lire ses conclusions.",
   "0c4d2e33313f982a": "Attendez que la dernière tâche et ses agents aient terminé.",

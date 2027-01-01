@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
+  reviewableRun,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
@@ -36,6 +37,19 @@ const FORKABLE_RUN_STATUSES = new Set<Run["status"]>([
   "failed",
   "cancelled",
 ]);
+
+/** The reviews a user can request now, or null. Older servers refuse every workflow thread. */
+export function requestableReview(
+  projection: Parameters<typeof reviewableRun>[0],
+  serverConfig: { readonly workflowReviewRequests?: boolean | undefined } | null | undefined,
+) {
+  const run = reviewableRun(projection);
+  const { workflow } = projection.thread;
+  if (run === null || (workflow != null && serverConfig?.workflowReviewRequests !== true)) {
+    return null;
+  }
+  return { runId: run.id, hasWorkflowReviewers: workflow?.profile !== undefined };
+}
 
 export interface QueuedThreadRun {
   readonly run: Run;

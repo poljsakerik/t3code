@@ -6777,6 +6777,7 @@
   "5775e5e751d0b204": "Introduce una ruta relativa al espacio de trabajo del hilo. Si ya hay un archivo en esa ruta, se reemplaza.",
   "a4c719dc1000e7a4": ["Subagente ", ["modelDescription"], ", ", ["statusLabel"], ". Funciona por su cuenta y no acepta mensajes."],
   "3c7d6219554ab7dc": "Demasiados adjuntos.",
+  "f4943c5b3b0caeb7": "Volver a ejecutar todos los revisores",
   "919709c60221f897": "No se pudieron iniciar las revisiones. Inténtalo de nuevo.",
   "69131225759af39f": "Selecciona agentes para revisar esta tarea en paralelo. Abre cada revisor en la conversación para leer sus conclusiones.",
   "0c4d2e33313f982a": "Espera a que finalicen la última tarea y sus agentes.",

@@ -38,7 +38,7 @@ An implementer's `subagents` are resolved into the profile snapshot. A child thr
 
 - A reused thread's ID is derived from the workflow thread and the agent ID. There is no separate binding to persist, so a restart finds the same thread and two workflows cannot share one. Do not replace a deleted thread silently: its history is what reuse promises.
 - A follow-up writes both parent and child, so `delegated_task.request` takes the parent's lock and then the child's, the same order as messages.
-- `delegate_task` validates `agent` for a readable error. The orchestrator checks it again, because the workflow can leave the implementer role between the two.
+- `delegate_task` validates `agent` for a readable error. The orchestrator checks it again, because the workflow can start verifying between the two. Only `checking` and `reviewing` refuse named subagents, because those stages inspect the shared checkout. Ordinary turns after the workflow ends can still use them.
 - Delegates share the implementer's checkout. The coordinator therefore waits for active app-owned tasks, and for results still being delivered to the implementer, before it takes the workspace digest and before it accepts reviews. Reviewers are app-owned subagents too and are excluded from that wait.
 - Child threads never inherit `workflow` state. Otherwise the coordinator would treat the child as a second workflow.
 
@@ -52,5 +52,9 @@ A profile with `limits.reviewOnce` replaces that loop. Its one review round send
 - `revisedAfterReview` is set when the findings are sent, not when reviewers start. A round that ends without findings to send (failed reviewers, a changed workspace) may therefore run again, but only after a human message, so no path loops on its own.
 - The coordinator writes `revising` before it sends the findings. If the server stops between the two, it sends them again on recovery. In the default loop a second review would catch the unread findings; here nothing would.
 - Only the last response is published, so every prompt after the review asks for the account of all findings again.
+
+## Reviews after the workflow
+
+Once a workflow is `done`, `thread.review` works as on ordinary threads. `agents: "workflow_reviewers"` resolves every reviewer from the profile snapshot on the server, so clients never send definitions. These reviews add a `reviewOnly` card and leave the workflow state alone: the coordinator ignores them, and the workflow never becomes active again. Clients show the actions only when the server advertises `workflowReviewRequests`, because older servers refuse every workflow thread.
 
 The web command palette currently starts the `default` profile. Workflow metadata travels through the shared launch contract, so other clients can create the same thread kind without provider-specific behavior.

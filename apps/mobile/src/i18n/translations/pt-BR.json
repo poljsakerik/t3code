@@ -6741,6 +6741,7 @@
   "5775e5e751d0b204": "Informe um caminho relativo ao workspace da thread. Um arquivo que já esteja nesse caminho será substituído.",
   "a4c719dc1000e7a4": ["Subagente ", ["modelDescription"], ", ", ["statusLabel"], ". Ele roda por conta própria e não aceita mensagens."],
   "3c7d6219554ab7dc": "Anexos demais.",
+  "f4943c5b3b0caeb7": "Executar todos os revisores novamente",
   "919709c60221f897": "Não foi possível iniciar as revisões. Tente novamente.",
   "69131225759af39f": "Selecione agentes para revisar esta tarefa em paralelo. Abra cada revisor na conversa para ler suas conclusões.",
   "0c4d2e33313f982a": "Aguarde a conclusão da última tarefa e de seus agentes.",

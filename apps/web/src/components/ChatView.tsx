@@ -1,5 +1,4 @@
 import { Button } from "./ui/button";
-import { reviewableRun } from "@t3tools/contracts/orchestrationV2";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -159,6 +158,7 @@ import {
 import {
   getUserQueuedThreadRuns,
   hasPendingMergeBack,
+  requestableReview,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -261,7 +261,11 @@ import {
 } from "../previewMiniPlayerStore";
 import { threadPullRequestPanelTarget } from "./pullRequest/pullRequestDetail.logic";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
-import { openRequestReviewDialog, RequestReviewDialogHost } from "./RequestReviewDialog";
+import {
+  openRequestReviewDialog,
+  RequestReviewDialogHost,
+  useRerunWorkflowReviewers,
+} from "./RequestReviewDialog";
 import { requestNewAgentConversation } from "../agentConversationNavigation";
 import { GuestPendingMessages } from "./chat/GuestShareControls";
 import {
@@ -4051,12 +4055,14 @@ export default function ChatView(props: ChatViewProps) {
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   // A settled run that no review has covered yet can be sent to reviewers.
+  const workflowReviewers = useRerunWorkflowReviewers();
+  const requestable =
+    canSendFollowUp && serverProjection !== null
+      ? requestableReview(serverProjection, serverConfig)
+      : null;
   const requestReviewAccessory =
-    canSendFollowUp &&
-    activeThreadRef !== null &&
-    serverProjection !== null &&
-    reviewableRun(serverProjection) ? (
-      <div className="chat-content-lane py-3">
+    activeThreadRef !== null && requestable !== null ? (
+      <div className="chat-content-lane flex flex-wrap items-center gap-2 py-3">
         <Button
           variant="outline"
           size="sm"
@@ -4064,6 +4070,16 @@ export default function ChatView(props: ChatViewProps) {
         >
           {gt`Request review`}
         </Button>
+        {requestable.hasWorkflowReviewers ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={workflowReviewers.busy}
+            onClick={() => void workflowReviewers.rerun(activeThreadRef, requestable.runId)}
+          >
+            {gt`Rerun all reviewers`}
+          </Button>
+        ) : null}
       </div>
     ) : null;
   const timelineFooter =

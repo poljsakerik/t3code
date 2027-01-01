@@ -69,6 +69,8 @@ describe("orchestration V2 contracts", () => {
       creationSource: "mobile",
     };
     expect(decodeOrchestrationV2Command(command)).toMatchObject(command);
+    const everyReviewer = { ...command, agents: "workflow_reviewers" };
+    expect(decodeOrchestrationV2Command(everyReviewer)).toMatchObject(everyReviewer);
     for (const agents of [
       [],
       [{ agentId: "same" }, { agentId: "same" }],

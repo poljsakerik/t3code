@@ -208,10 +208,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { openQuestionsText } from "../peer/remoteQuestion.ts";
-import {
-  findWorkflowSubagent,
-  workflowImplementerIsActive,
-} from "../workflows/WorkflowSubagents.ts";
+import { findWorkflowSubagent, workflowIsVerifying } from "../workflows/WorkflowSubagents.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -2555,10 +2552,10 @@ const make = Effect.gen(function* () {
           : `Agent ${input.agent} is not assigned to this workflow. Use one of: ${names.join(", ")}.`,
       );
     }
-    if (!isRetry && !workflowImplementerIsActive(workflow)) {
+    if (!isRetry && workflowIsVerifying(workflow)) {
       return yield* failure(
         "invalid_request",
-        "Named subagents are available only while this workflow's implementer is working.",
+        "Named subagents are unavailable while this workflow's checks and reviews run. Delegate again after they end.",
       );
     }
     return named;

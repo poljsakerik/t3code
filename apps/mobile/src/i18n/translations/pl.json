@@ -7236,6 +7236,7 @@
   "5775e5e751d0b204": "Podaj ścieżkę względną względem obszaru roboczego wątku. Plik istniejący pod tą ścieżką zostanie zastąpiony.",
   "a4c719dc1000e7a4": [["modelDescription"], " subagent, ", ["statusLabel"], ". Działa samodzielnie i nie może odbierać wiadomości."],
   "3c7d6219554ab7dc": "Za dużo załączników.",
+  "f4943c5b3b0caeb7": "Uruchom ponownie wszystkich recenzentów",
   "919709c60221f897": "Nie udało się rozpocząć recenzji. Spróbuj ponownie.",
   "69131225759af39f": "Wybierz agentów, którzy równolegle ocenią to zadanie. Otwórz każdego recenzenta w rozmowie, aby przeczytać jego wnioski.",
   "0c4d2e33313f982a": "Poczekaj na zakończenie ostatniego zadania i pracy jego agentów.",

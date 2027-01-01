@@ -3493,7 +3493,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
-  it.effect("delegates to a named subagent only as the workflow's implementer", () => {
+  it.effect("delegates to a named subagent except while the workflow verifies", () => {
     const codex = ProviderDriverKind.make("codex");
     const definition = (name: string, model: string, effort: string) => ({
       id: `.t3/agents/${name}`,
@@ -3546,7 +3546,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const outside = yield* Effect.flip(service.delegateTask(scope, request));
       assert.include(outside.message, "no named subagents");
 
-      const setStatus = Effect.fn("setStatus")(function* (status: "implementing" | "checking") {
+      const setStatus = Effect.fn("setStatus")(function* (
+        status: "implementing" | "checking" | "done",
+      ) {
         const now = yield* DateTime.now;
         const { thread } = yield* orchestrator.getThreadProjection(parentThreadId);
         yield* eventSink.write({
@@ -3610,12 +3612,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const late = yield* Effect.flip(
         service.delegateTask(scope, { ...request, clientRequestId: "late" }),
       );
-      assert.include(late.message, "implementer is working");
+      assert.include(late.message, "checks and reviews run");
       // A retry of an accepted call still returns its task.
       const retried = yield* service.delegateTask(scope, request);
       assert.equal(retried.taskId, accepted.taskId);
       const parent = yield* orchestrator.getThreadProjection(parentThreadId);
       assert.lengthOf(parent.subagents, 1);
+
+      // Past the workflow gate, only the reused thread's unfinished task is in the way.
+      yield* setStatus("done");
+      const followUp = yield* Effect.flip(
+        service.delegateTask(scope, { ...request, clientRequestId: "follow-up" }),
+      );
+      assert.include(followUp.message, "still busy");
     }).pipe(
       Effect.provide(
         layerIsolatedMcpEnvironment({

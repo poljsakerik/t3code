@@ -1,4 +1,3 @@
-import { reviewableRun } from "@t3tools/contracts/orchestrationV2";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -172,7 +171,8 @@ import {
   useThreadHasSubagents,
   waitForProject,
 } from "../state/entities";
-import { openRequestReviewDialog } from "./RequestReviewDialog";
+import { requestableReview } from "@t3tools/client-runtime/state/thread-workflows";
+import { openRequestReviewDialog, useRerunWorkflowReviewers } from "./RequestReviewDialog";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import {
@@ -543,6 +543,7 @@ function OpenCommandPaletteDialog(props: {
   const reviewProjection = useQuietThreadProjection(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   )?.projection;
+  const { rerun: rerunWorkflowReviewers } = useRerunWorkflowReviewers();
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const issuesPanelEnvironmentId =
@@ -1751,12 +1752,18 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (
+  const requestable =
     activeThread?.projectId != null &&
     reviewProjection &&
-    readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope) &&
-    reviewableRun(reviewProjection)
-  ) {
+    readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope)
+      ? requestableReview(
+          reviewProjection,
+          environments.find(({ environmentId }) => environmentId === activeThread.environmentId)
+            ?.serverConfig,
+        )
+      : null;
+  if (activeThread && requestable) {
+    const reviewThreadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",
       value: "action:request-review",
@@ -1764,9 +1771,19 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Request review`,
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        openRequestReviewDialog(scopeThreadRef(activeThread.environmentId, activeThread.id));
+        openRequestReviewDialog(reviewThreadRef);
       },
     });
+    if (requestable.hasWorkflowReviewers) {
+      actionItems.push({
+        kind: "action",
+        value: "action:rerun-workflow-reviewers",
+        searchTerms: ["request review", "agents", "all", "again", "workflow", "verify"],
+        title: gt`Rerun all reviewers`,
+        icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+        run: () => rerunWorkflowReviewers(reviewThreadRef, requestable.runId),
+      });
+    }
   }
 
   if (scratchTargetEnvironmentId !== null) {

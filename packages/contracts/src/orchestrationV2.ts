@@ -2892,7 +2892,10 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;
 
-/** A review belongs to the latest completed task and must not race its agents. */
+/**
+ * A review belongs to the latest completed task and must not race its agents. A verified workflow
+ * runs its own reviews until it is done.
+ */
 export function reviewableRun(projection: {
   readonly thread: Pick<
     OrchestrationV2ThreadProjection["thread"],
@@ -2907,7 +2910,7 @@ export function reviewableRun(projection: {
     run.rootNodeId === null ||
     projection.thread.archivedAt !== null ||
     projection.thread.deletedAt !== null ||
-    projection.thread.workflow != null ||
+    (projection.thread.workflow != null && projection.thread.workflow.status !== "done") ||
     projection.subagents.some((task) => ["pending", "running", "waiting"].includes(task.status))
   )
     return null;
@@ -4354,14 +4357,18 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
-    agents: Schema.Array(AgentDefinitionGetInput).check(
-      Schema.isMinLength(1),
-      Schema.isMaxLength(20),
-      Schema.makeFilter(
-        (agents) => new Set(agents.map(agentDefinitionKey)).size === agents.length,
-        { expected: "unique agent references" },
+    agents: Schema.Union([
+      /** Every reviewer of the thread's verified workflow, as saved with that workflow. */
+      Schema.Literal("workflow_reviewers"),
+      Schema.Array(AgentDefinitionGetInput).check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(20),
+        Schema.makeFilter(
+          (agents) => new Set(agents.map(agentDefinitionKey)).size === agents.length,
+          { expected: "unique agent references" },
+        ),
       ),
-    ),
+    ]),
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),

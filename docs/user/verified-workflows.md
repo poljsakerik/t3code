@@ -18,9 +18,11 @@ The thread moves to **Needs human** when the revision limit is exhausted, the sa
 
 ## Request a review after a task
 
-Outside a verified workflow, after a task and its agents finish, choose **Request review** below the conversation. Web and desktop also offer **Request review** in the command palette. Select one or more agents and start the reviews; they run in parallel using their configured models, instructions, and skills. The picker includes Global agents and agents from every project in the connected environment, with the current project first. An agent from another project still reviews the current task’s workspace.
+After a task and its agents finish, choose **Request review** below the conversation. Web and desktop also offer **Request review** in the command palette. Select one or more agents and start the reviews; they run in parallel using their configured models, instructions, and skills. The picker includes Global agents and agents from every project in the connected environment, with the current project first. An agent from another project still reviews the current task’s workspace.
 
 The review card shows each agent’s verdict, blocking and advisory findings, evidence, and file references. Reviewers return their findings directly instead of creating separate report files. An invalid or missing response is shown as a failed review. Open a reviewer’s thread from the card or Agents panel to inspect its work or stop its run. You can close the selection dialog and disconnect while reviews run. After they finish, you can request another review.
+
+In a verified workflow thread, both choices appear once the workflow ends as **Verified** or **Revised, not re-reviewed**, and again after each later message. **Rerun all reviewers** starts every reviewer of the workflow at once, with the setup saved when you created it. While the workflow is running or waiting in **Needs human**, it manages its own reviews.
 
 These reviews report findings for you to act on. They do not run a workflow's checks, automatically repair the code, or mark the task **Verified**. Configure project agents as described below; the same provider and skill restrictions apply.
 
@@ -120,10 +122,12 @@ The implementer sees only each agent's name, its `description` and how to call i
 
 Each task runs in a T3 thread that you can open from the Agents panel. The agent works in the implementer's checkout with its own provider, model, effort, instructions, skills and connections. It gets the implementer's permission modes, or stricter ones if the implementer asks for them. Checks and reviews wait until all delegated tasks end and the implementer has received their results. If a task fails or you stop it, the implementer is told and can try again.
 
+Named subagents stay available when you send more messages after the workflow ends. They are refused only while checks and reviews run.
+
 `reuseThread` controls what the agent remembers:
 
 - `false` (default): every task starts in a new thread.
-- `true`: the agent keeps one thread for the whole workflow, across revisions and server restarts. Each task is a follow-up there, so it remembers its earlier work. Another workflow always gets its own thread.
+- `true`: the agent keeps one thread for the whole workflow, across revisions, later messages and server restarts. Each task is a follow-up there, so it remembers its earlier work. Another workflow always gets its own thread.
 
 A reused thread takes one task at a time, and a request made while it is busy is refused. If you archive or delete that thread, the next request reports it instead of starting over without the history. Unarchive an archived thread to continue. After deleting it, start a new workflow to use that agent again.
 
@@ -147,7 +151,7 @@ limits:
 
 Send a message to continue from **Needs human**. It gives the implementer one turn and then runs the checks. It does not reset the check repair limit. Reviewers run again only if their findings never reached the implementer, for example because a reviewer failed or the workspace changed during the review.
 
-After either ending, messages are ordinary turns without checks or reviews. Start a new workflow to review later changes.
+After either ending, messages are ordinary turns without checks or reviews. To review later changes, [request a review](#request-a-review-after-a-task). To run the checks as well, start a new workflow.
 
 The setting is saved with the workflow, so changing the profile affects only new workflows.
 

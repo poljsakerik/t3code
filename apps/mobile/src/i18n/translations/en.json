@@ -6301,6 +6301,7 @@
   "5775e5e751d0b204": "Enter a path relative to the thread's workspace. A file already at that path is replaced.",
   "a4c719dc1000e7a4": [["modelDescription"], " subagent, ", ["statusLabel"], ". It runs on its own and cannot take messages."],
   "3c7d6219554ab7dc": "Too many attachments.",
+  "f4943c5b3b0caeb7": "Rerun all reviewers",
   "919709c60221f897": "Could not start reviews. Try again.",
   "69131225759af39f": "Select agents to review this task in parallel. Open each reviewer in the conversation to read its findings.",
   "0c4d2e33313f982a": "Wait for the latest task and its agents to finish.",

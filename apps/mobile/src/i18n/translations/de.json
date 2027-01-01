@@ -6931,6 +6931,7 @@
   "5775e5e751d0b204": "Gib einen Pfad relativ zum Arbeitsbereich des Threads ein. Eine bereits vorhandene Datei unter diesem Pfad wird ersetzt.",
   "a4c719dc1000e7a4": [["modelDescription"], "-Subagent, ", ["statusLabel"], ". Er läuft eigenständig und kann keine Nachrichten empfangen."],
   "3c7d6219554ab7dc": "Zu viele Anhänge.",
+  "f4943c5b3b0caeb7": "Alle Reviewer erneut starten",
   "919709c60221f897": "Die Reviews konnten nicht gestartet werden. Versuche es erneut.",
   "69131225759af39f": "Wähle Agenten aus, die diese Aufgabe parallel prüfen sollen. Öffne jeden Prüfer in der Unterhaltung, um seine Ergebnisse zu lesen.",
   "0c4d2e33313f982a": "Warte, bis die letzte Aufgabe und ihre Agenten fertig sind.",

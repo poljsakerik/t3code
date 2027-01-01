@@ -35,6 +35,7 @@ export function workflowRequest(
   const prefixes = [
     implementerPromptPrefix(profile, "start"),
     implementerPromptPrefix(profile, "resume"),
+    implementerPromptPrefix(profile, "resumeAfterReview"),
   ];
   return messages
     .filter(

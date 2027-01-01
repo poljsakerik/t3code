@@ -7,6 +7,7 @@ import {
   deriveThreadQueueWorkflowState,
   resolveLatestMergeBackRun,
   queuedRunMoves,
+  requestableReview,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "./threadWorkflows.ts";
@@ -33,6 +34,33 @@ const capabilities = (input?: {
     identity: { nativeThreadIds: input?.nativeFork ? "strong" : "none" },
     context: { supportsFullThreadHandoff: input?.portableFork ?? false },
   }) as never;
+
+describe("requestableReview", () => {
+  const supported = { workflowReviewRequests: true };
+  const request = (workflow: unknown, serverConfig: typeof supported | null = supported) =>
+    requestableReview(
+      {
+        thread: { archivedAt: null, deletedAt: null, workflow },
+        runs: [{ id: RunId.make("run"), status: "completed", rootNodeId: "node" }],
+        subagents: [],
+      } as never,
+      serverConfig,
+    );
+
+  it("offers workflow reviewers only on a finished workflow that the server can review", () => {
+    const profile = { reviewers: [{}] };
+    expect(request(null, null)).toEqual({ runId: "run", hasWorkflowReviewers: false });
+    expect(request({ status: "done", profile })).toEqual({
+      runId: "run",
+      hasWorkflowReviewers: true,
+    });
+    expect(request({ status: "done" })?.hasWorkflowReviewers).toBe(false);
+    expect(request({ status: "done", profile }, null)).toBeNull();
+    for (const status of ["implementing", "reviewing", "needs_human"]) {
+      expect(request({ status, profile })).toBeNull();
+    }
+  });
+});
 
 describe("thread workflows", () => {
   it.each([

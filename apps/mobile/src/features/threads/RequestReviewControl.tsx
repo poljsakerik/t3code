@@ -7,7 +7,8 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { reviewableRun } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { requestableReview } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDefinitionKey,
   type AgentDefinitionGetInput,
@@ -25,35 +26,101 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 
-export function RequestReviewControl(props: { environmentId: EnvironmentId; threadId: ThreadId }) {
+export function RequestReviewControl(props: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  serverConfig: ServerConfig;
+}) {
   const gt = useGT();
   const projection = useQuietThreadStructure({
     environmentId: props.environmentId,
     threadId: props.threadId,
   })?.projection;
-  const run = projection ? reviewableRun(projection) : null;
+  const requestable = projection ? requestableReview(projection, props.serverConfig) : null;
   const [open, setOpen] = useState(false);
+  const reviews = useStartReviews(props);
   return (
     <>
-      {run ? (
-        <Pressable
-          accessibilityRole="button"
-          className="min-h-11 items-center justify-center"
-          onPress={() => setOpen(true)}
-        >
-          <AppText className="text-sm text-foreground-secondary">{gt`Request review`}</AppText>
-        </Pressable>
+      {requestable ? (
+        <View className="flex-row flex-wrap items-center justify-center gap-x-6">
+          <Pressable
+            accessibilityRole="button"
+            className="min-h-11 items-center justify-center"
+            onPress={() => setOpen(true)}
+          >
+            <AppText className="text-sm text-foreground-secondary">{gt`Request review`}</AppText>
+          </Pressable>
+          {requestable.hasWorkflowReviewers ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={reviews.busy}
+              className="min-h-11 items-center justify-center disabled:opacity-50"
+              onPress={() => void reviews.start(requestable.runId, "workflow_reviewers")}
+            >
+              <AppText className="text-sm text-foreground-secondary">
+                {gt`Rerun all reviewers`}
+              </AppText>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {requestable && reviews.error ? (
+        <AppText accessibilityRole="alert" className="text-center text-sm">
+          {reviews.error}
+        </AppText>
       ) : null}
       {open && projection && projection.thread.projectId !== null ? (
         <RequestReviewModal
-          {...props}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
           projectId={projection.thread.projectId}
-          runId={run?.id ?? null}
+          runId={requestable?.runId ?? null}
           onClose={() => setOpen(false)}
         />
       ) : null}
     </>
   );
+}
+
+/** Dispatches a review request. `start` resolves to whether the server accepted it. */
+function useStartReviews(props: { environmentId: EnvironmentId; threadId: ThreadId }) {
+  const gt = useGT();
+  const dispatch = useAtomCommand(orchestrationEnvironment.v2.dispatchCommand, {
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const start = async (
+    runId: RunId,
+    agents: "workflow_reviewers" | ReadonlyArray<AgentDefinitionGetInput>,
+  ) => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    const result = await dispatch({
+      environmentId: props.environmentId,
+      input: {
+        type: "thread.review",
+        commandId: CommandId.make(uuidv4()),
+        threadId: props.threadId,
+        runId,
+        agents,
+        createdBy: "user",
+        creationSource: "mobile",
+      },
+    });
+    busyRef.current = false;
+    setBusy(false);
+    if (result._tag === "Success") return true;
+    if (!isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      setError(cause instanceof Error ? cause.message : gt`Could not start reviews. Try again.`);
+    }
+    return false;
+  };
+  return { busy, error, start };
 }
 
 function RequestReviewModal(props: {
@@ -70,42 +137,17 @@ function RequestReviewModal(props: {
       input: { projectId: props.projectId },
     }),
   );
-  const dispatch = useAtomCommand(orchestrationEnvironment.v2.dispatchCommand, {
-    reportFailure: false,
-  });
+  const reviews = useStartReviews(props);
+  const { busy, error } = reviews;
   const [selected, setSelected] = useState<ReadonlyMap<string, AgentDefinitionGetInput>>(
     () => new Map(),
   );
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
   const close = () => {
-    if (!busyRef.current) props.onClose();
+    if (!busy) props.onClose();
   };
   const start = async () => {
-    if (busyRef.current || !props.runId || selected.size === 0) return;
-    busyRef.current = true;
-    setBusy(true);
-    setError(null);
-    const result = await dispatch({
-      environmentId: props.environmentId,
-      input: {
-        type: "thread.review",
-        commandId: CommandId.make(uuidv4()),
-        threadId: props.threadId,
-        runId: props.runId,
-        agents: [...selected.values()],
-        createdBy: "user",
-        creationSource: "mobile",
-      },
-    });
-    busyRef.current = false;
-    setBusy(false);
-    if (result._tag === "Success") props.onClose();
-    else if (!isAtomCommandInterrupted(result)) {
-      const cause = squashAtomCommandFailure(result);
-      setError(cause instanceof Error ? cause.message : gt`Could not start reviews. Try again.`);
-    }
+    if (!props.runId || selected.size === 0) return;
+    if (await reviews.start(props.runId, [...selected.values()])) props.onClose();
   };
   return (
     <Modal visible transparent animationType="fade" onRequestClose={close}>

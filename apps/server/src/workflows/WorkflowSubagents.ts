@@ -23,9 +23,12 @@ export function findWorkflowSubagent(
   );
 }
 
-/** Only the implementer role may use named subagents, on its first turn and on revisions. */
-export function workflowImplementerIsActive(workflow: Workflow): boolean {
-  return workflow?.status === "implementing" || workflow?.status === "revising";
+/**
+ * Checks and reviewers are inspecting the checkout, so named subagents must not edit it. They stay
+ * available in every other stage, including ordinary turns after the workflow ends.
+ */
+export function workflowIsVerifying(workflow: Workflow): boolean {
+  return workflow?.status === "checking" || workflow?.status === "reviewing";
 }
 
 /** Derived, so a restart or a concurrent request always finds the same reusable thread. */

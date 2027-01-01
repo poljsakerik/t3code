@@ -2538,6 +2538,7 @@ export const layerServerConfigWsRpc = (options: {
           ...(refusedUpdates.length === 0 ? {} : { refusedUpdates }),
           shellResumeCompletionMarker: true,
           agentConversations: true,
+          workflowReviewRequests: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
           shellOlderSettled: true,
